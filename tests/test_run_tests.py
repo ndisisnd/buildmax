@@ -213,6 +213,8 @@ class TestBasket:
     assert "test_count" in shown
     name = "tests.test_basket.TestBasket > test_count"
     assert shop.outcomes() == [("dependent", f"2 tests; dependent: {name}")]
+    [[kind, test, file, hash]] = shop.rows()[-1]["unstable"]
+    assert (kind, test, file, len(hash)) == ("dependent", name, "tests/test_basket.py", 40)
 
 
 def test_a_part_of_the_tests_runs_without_the_coverage_target(shop):

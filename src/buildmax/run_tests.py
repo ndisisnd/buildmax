@@ -165,9 +165,16 @@ def _run_part(commit, part, files, since, changed, mine):  # noqa: PLR0913, PLR0
     def check():
         outcome, detail, text = suite.check()
         shown.extend(filter(None, (text, why)))
-        return outcome, detail
+        return outcome, detail, {"unstable": list(unstable())} if suite.unstable else {}
 
     installed, version = checks.versions(part, commit.root)
+
+    def unstable():
+        for kind, test in suite.unstable:
+            file = max((file for file in files if is_in(test, file)), key=len, default="")
+            content = scans.git(commit.root, "hash-object", "--", file).stdout.decode().strip()
+            yield [kind, " > ".join(test), file, content]
+
     row = commit.run(
         "tests" if root == "." else f"tests {root}",
         check,
@@ -215,6 +222,12 @@ def module(file):
     return re.sub(r"(/__init__)?\.py$", "", file).replace("/", ".")
 
 
+def is_in(test, file):
+    """Return whether a test that the report names is in this file."""
+    name = module(file)
+    return f".{name}.".endswith(f".{module(test[0])}.") or name in test[0]
+
+
 def _imports(root, file):
     """Yield the names of all modules that a file could load.
 
@@ -251,6 +264,7 @@ class Suite:
         found = RUNNER.search(self.command)
         self.runner = found and found[1]
         self.since = None  # With a commit, only the related tests run.
+        self.unstable = []  # The flaky and dependent tests of the last check, with their kind.
         self.files = None  # For pytest: the only files to look for tests in.
 
     def is_linked(self, file):
@@ -280,6 +294,10 @@ class Suite:
         still = [test for test in failed if test not in flaky]
         dependent = self._passing(still) if still else []
         broken = [test for test in still if test not in dependent]
+        self.unstable = [
+            *(("dependent", test) for test in dependent),
+            *(("flaky", test) for test in flaky),
+        ]
         kinds = {"failed": broken, "dependent": dependent, "flaky": flaky}
         kinds = {kind: list(map(" > ".join, names)) for kind, names in kinds.items() if names}
         detail = "; ".join([count, *(f"{kind}: {', '.join(kinds[kind])}" for kind in kinds)])

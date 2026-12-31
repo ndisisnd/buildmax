@@ -192,7 +192,7 @@ def test_the_command_splits_the_spec_and_shows_the_tickets_again(repo, tmp_path)
     folder = repo.worktree(tmp_path / "linked", "other")
     assert "No feature is open" in run("check", "")
     repo.approved_spec(MAJOR)
-    assert str(repo.folder / "docs/specs/feature.md") in run("check", "")
+    assert str(repo.folder / "docs/specs/feature.md") in run("check", "with tickets")
     first = "title: Download: a month\ncriteria: CSV-1.1\nrule: none\nwhy: It's one screen.\n"
     assert "CSV-1.2 is in no ticket" in run("split", tickets=first)
     assert "format" in run("split", tickets="title: A\nand more")
@@ -368,7 +368,7 @@ def test_a_deleted_branch_is_reported_and_can_start_again(open_build):
         "T1.*stopped.*feature-T1 is gone.*/buildmax:retry T1", next_steps(open_build), re.DOTALL
     )
     decide.retry(open_build.common_dir, "feature", "T1", "")
-    assert "T1. A: start a helper" in next_steps(open_build)
+    assert "T1. A: start the agent `buildmax:helper`" in next_steps(open_build)
     assert folder.exists()
 
 
@@ -378,7 +378,7 @@ def test_a_deleted_branch_is_reported_and_can_start_again(open_build):
 def test_all_that_can_start_is_started_and_one_that_cannot_stops_no_other(web):
     web.program("npm", 'case "$PWD" in *T2) echo no internet; exit 1;; esac')
     shown = next_steps(web.repo)
-    assert "T1. A: start a helper" in shown
+    assert "T1. A: start the agent `buildmax:helper`" in shown
     assert re.search("T2. A: could not start.*no internet", shown, re.DOTALL)
     assert (saved(web.repo)["T1"]["status"], saved(web.repo)["T2"]["status"]) == (
         "building",
@@ -391,33 +391,63 @@ def test_all_that_can_start_is_started_and_one_that_cannot_stops_no_other(web):
     assert "T1." not in shown
     assert "Built: CSV-1.1\nNot built yet: CSV-1.2, CSV-1.3" in shown
     finish(web.repo, "T2")
-    assert "Every ticket is finished" in next_steps(web.repo)
+    assert "buildmax:reviewer" in next_steps(web.repo)
 
 
-# Tickets off
+# Tickets on or off
 
 
-@pytest.mark.parametrize("how", ["command", "project"])
-def test_only_the_user_turns_tickets_off(repo, how, monkeypatch, capsys):
+@pytest.mark.parametrize(
+    ("git_config", "said", "on"),
+    [
+        ([], "", False),
+        ([], "feature with tickets", True),
+        (["on"], "", True),
+        (["on"], "no tickets", False),
+        (["off"], "with tickets", True),
+    ],
+)
+def test_tickets_are_off_unless_the_user_turns_them_on(repo, git_config, said, on):
     repo.approved_spec()
-    monkeypatch.chdir(repo.folder)
-    build.main("check", "")
-    assert "Ready to split" in capsys.readouterr().out
-    if how == "project":
-        repo.git("config", "buildmax.tickets", "off")
-    build.main("check", "feature no tickets" if how == "command" else "")
+    for value in git_config:
+        repo.git("config", "buildmax.tickets", value)
+    shown = subprocess.run(
+        ["python3", str(SCRIPT), "check", said],
+        cwd=repo.folder,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    assert ('build.py" split feature <<' in shown) is on
+    assert ("as few helpers" in shown) is not on
+    assert [ticket["branch"] for ticket in saved(repo).values()] == ([] if on else ["feature"])
 
-    [ticket] = saved(repo).values()
-    assert ticket["branch"] == "feature"
-    assert ticket["criteria"] == ["CSV-1.1", "CSV-1.2", "CSV-1.3"]
+
+def test_an_open_build_goes_on_as_it_was_started(open_build, monkeypatch, capsys):
+    monkeypatch.chdir(open_build.folder)
+    build.main("check", "")
+    assert "T2. A\n   Large" in capsys.readouterr().out
+    assert set(saved(open_build)) == {"T1", "T2"}
+
+
+def test_a_build_without_tickets_follows_the_spec_when_it_changes(repo):
+    repo.approved_spec()
+    split(repo, None)
     assert "one after the other" in next_steps(repo)
     assert not (repo.folder.parent / "repo-tickets").exists()
-
     repo.commit("work")
     finish(repo, "T1", ["CSV-1.1"])
     assert "Not built yet: CSV-1.2, CSV-1.3" in next_steps(repo)
     finish(repo, "T1", ["CSV-1.2", "CSV-1.3"])
-    assert "Every ticket is finished" in next_steps(repo)
+    assert "Not built yet" not in next_steps(repo)
+
+    row = "| CSV-1.4 | Minor | THE app SHALL sort. | unit |\n"
+    repo.write_spec(
+        SPEC.replace("\n## Out of", row + "\n## Out of", 1).replace("|\n\n| C", "|\n| C")
+    )
+    approve.approve(repo.common_dir, "feature")
+    assert "at its end only the IDs that it builds" in next_steps(repo)
+    assert saved(repo)["T1"]["criteria"] == ["CSV-1.4"]
 
 
 def test_tickets_off_waits_for_the_users_own_files(repo):

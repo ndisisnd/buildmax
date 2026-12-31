@@ -10,18 +10,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
-from conftest import SPEC, Programs
+from conftest import FILES, SMALL, SPEC, Build, planned
 
-from buildmax import build, decide, helper, log, run_tests, state
+from buildmax import build, decide, helper, run_tests, state
 from buildmax.state import StateError
 
-FILES = {
-    ".gitignore": "__pycache__\n.pytest_cache\n",
-    "pytest.ini": "[pytest]\npythonpath = .\n",
-    "pyproject.toml": 'name = "shop"\ndependencies = [\n    "httpx>=0.27",\n]\n',
-    ".cook/stack.lock.json": '{"parts": [{"root": ".", "stack": "python", "commands": '
-    '{"test": "uv run pytest", "lintFile": "lint {file}", "typecheck": "types"}}]}',
-}
 TESTS = """
 from csv_file import lines
 
@@ -32,96 +25,6 @@ def test_csv_1_2_keeps_a_bar():
     assert lines(["a|b"]) == "a|b"
 """
 CODE = 'def lines(names):\n    return "\\n".join(names)\n'
-SMALL = SPEC.replace("Journey: critical", "Journey: not critical").replace("Critical", "Major")
-ALL = ("CSV-1.1", "CSV-1.2", "CSV-1.3")
-
-
-def planned(*criteria, after=()):
-    after = list(after)
-    return {"title": "A", "criteria": criteria, "after": after, "rule": "none", "why": "Small."}
-
-
-ONE = [planned(*ALL)]
-
-
-class Build:
-    def __init__(self, repo, programs, tickets):
-        self.repo, self.programs = repo, programs
-        self.where = (repo.common_dir, "feature")
-        build.start_build(*self.where, tickets)
-        build.next_steps(*self.where)
-
-    def ticket(self, id="T1"):
-        return state.load(self.repo.common_dir)["feature"]["tickets"][id]
-
-    def write(self, files, id="T1"):
-        folder = build.ticket_folder(self.repo.common_dir, self.ticket(id)["branch"])
-        for name, text in files.items():
-            with open(os.path.join(folder, name), "w") as file:
-                file.write(text)
-
-    def work(self, id="T1", *names):
-        return helper.Work(*self.where, id, names)
-
-    def red(self, id="T1", *names, why=""):
-        return helper.red(self.work(id, *names), why)
-
-    def finish(self, id="T1", *names, message="✨ feat: lines"):
-        return helper.finish(self.work(id, *names), message)
-
-    def rows(self, action):
-        return [row for row in log.rows(*self.where) if row["action"] == action]
-
-
-def run_quickly(suite, again=(), only=()):
-    """Stand in for `Suite.run`: run the tests here, because each start of pytest takes time."""
-    folder, found = Path(suite.folder), {}
-    paths = [folder / file for file in suite.files or () if file.startswith("test_")]
-    for path in paths if suite.files is not None else folder.glob("test_*.py"):
-        script = f"import sys; sys.path[0:0] = [{str(folder)!r}]\n{path.read_text()}"
-        before = set(sys.modules)
-        try:
-            space = {}
-            exec(script, space)  # noqa: S102
-            tests = {name: test for name, test in space.items() if name.startswith("test_")}
-        except (ImportError, SyntaxError) as error:
-            found[path.stem, "loading"] = f"E   {type(error).__name__}: {error}"
-            tests = {}
-        for name, test in tests.items():
-            try:
-                found[path.stem, name] = test()
-            except AssertionError:  # noqa: PERF203
-                found[path.stem, name] = "E   assert"
-        for name in set(sys.modules) - before:
-            del sys.modules[name]
-    return int(any(found.values())), found, ""
-
-
-@pytest.fixture
-def opened(repo, tmp_path, monkeypatch, request):
-    """Return a function that starts a build with these tickets."""
-    for name in ("GIT_AUTHOR", "GIT_COMMITTER"):
-        monkeypatch.setenv(f"{name}_NAME", "t")
-        monkeypatch.setenv(f"{name}_EMAIL", "t@example.com")
-    programs = Programs(tmp_path / "bin")
-    monkeypatch.setenv("PATH", f"{programs.bin}{os.pathsep}{os.environ['PATH']}")
-    monkeypatch.chdir(repo.folder)
-    monkeypatch.setattr(sys, "path", [*sys.path])
-    monkeypatch.setattr(sys, "dont_write_bytecode", True)
-    if "real_pytest" not in request.keywords:
-        monkeypatch.setattr(run_tests.Suite, "run", run_quickly)
-    programs.program("uv", f'shift; [ "$1" = ruff ] || exec "{sys.executable}" -m "$@"')
-    for name, text in FILES.items():
-        (repo.folder / name).parent.mkdir(exist_ok=True)
-        (repo.folder / name).write_text(text)
-    repo.git("add", ".")
-
-    def start(spec=SMALL, tickets=ONE):
-        repo.approved_spec(spec)
-        return Build(repo, programs, tickets)
-
-    return start
-
 
 # The brief
 
@@ -562,7 +465,8 @@ def test_helpers_share_the_feature_branch_when_tickets_are_off(opened):
     build_.write({"test_a.py": "import a\ndef test_csv_1_1(): assert a.one == 1\n"})
     build_.red("T1", "CSV-1.1")
     build_.write({"a.py": "one = 1\n"})
-    assert "Code +1 -0, tests +2 -0" in build_.finish("T1", "CSV-1.1")
+    shown = build_.finish("T1", "CSV-1.1", message="✨ feat: a\n\n- a.py, test_a.py")
+    assert "Code +1 -0, tests +2 -0" in shown
     assert build_.ticket()["status"] == "building"
     assert "Not built yet: CSV-1.2, CSV-1.3" in build.next_steps(*build_.where)
 
@@ -573,5 +477,45 @@ def test_helpers_share_the_feature_branch_when_tickets_are_off(opened):
     build_.write({"b.py": "one = 1\n"})
     with pytest.raises(StateError, match="Give the commit message"):  # Not the one before.
         build_.finish("T1", "CSV-1.2", "CSV-1.3", message="")
-    build_.finish("T1", "CSV-1.2", "CSV-1.3")
+    build_.finish("T1", "CSV-1.2", "CSV-1.3", message="✨ feat: b\n\n- b.py, test_b.py")
     assert build_.ticket()["status"] == "done"
+
+
+@pytest.fixture
+def shared(opened):
+    """A build without tickets, with its tests and code ready to finish."""
+    build = opened(tickets=None)
+    build.write({"test_lines.py": TESTS})
+    build.red()
+    build.write({"csv_file.py": CODE})
+    return build
+
+
+NAMED = "✨ feat: lines\n\nTechnical:\n- test_lines.py — tests\n- `csv_file.py` — code"
+
+
+def test_files_that_the_user_edits_during_a_build_are_not_committed(shared):
+    mine = {"first": "my edit", "notes.md": "x", "csv_file.pyi": "x"}
+    shared.write(mine)
+    shared.repo.git("add", "first")
+    with pytest.raises(StateError, match=r"files: first, csv_file\.pyi, notes\.md\."):
+        shared.finish(message=NAMED)
+    shared.finish(message=NAMED + "\n\nNot mine: first, notes.md, csv_file.pyi")
+
+    shown = shared.repo.git("status", "--porcelain")
+    assert shown.split() == ["M", "first", "??", "csv_file.pyi", "??", "notes.md"]
+    assert "Not mine" not in shared.repo.git("log", "-1", "--format=%B")
+
+
+def test_a_commit_that_skipped_its_checks_is_checked_without_tickets_too(shared):
+    shared.repo.commit("prek.toml")
+    shared.write({"test_lines.py": TESTS, "csv_file.py": CODE})
+    shared.repo.git("add", "csv_file.py")
+    shared.repo.git("commit", "-q", "--no-verify", "-m", "own")
+    shared.programs.program("prek", "echo bad style; exit 1")
+    for _ in range(2):  # Also after the rest is committed.
+        with pytest.raises(helper.FailedTryError, match="bad style"):
+            shared.finish(message=NAMED)
+    shared.programs.program("prek")
+    shared.finish(message=NAMED)
+    assert "--from-ref" in shared.programs.calls("prek")[-1]

@@ -12,7 +12,12 @@
             "turn": "code" | "disputed" | "judge",  # Of a large ticket, after its tests failed.
             "changes": [<which tests changed after that, and why>],
             "message": <the commit message>,
-            "tries": <failed ones>, "stopped": <why>}}}}
+            "tries": <failed ones>, "stopped": <why>}},  # T1 builds, and R1 repairs findings.
+        "review": {
+            "rounds": <finished ones>, "commit": <the one that the last round looked at>,
+            "findings": {<id>: {
+                "text": ..., "test": <the reviewer's, which failed>,
+                "fix": <the user asked for it after round two>, "accepted": <why>}}}}}
 
 Each open feature has its own entry. An older copy of this code can read the file too (see prek.py),
 so a new key is fine, and a new step or status is not.
@@ -81,7 +86,7 @@ def create(common_dir, feature):
 def owner(common_dir, branch):
     """Return the feature that a branch belongs to, and its ticket when it is a ticket's branch."""
     for feature, saved in load(common_dir).items():
-        for ticket_id, ticket in saved["tickets"].items():
+        for ticket_id, ticket in reversed(list(saved["tickets"].items())):  # A repair is later.
             if ticket.get("branch") == branch:
                 return feature, ticket_id
     return branch, None

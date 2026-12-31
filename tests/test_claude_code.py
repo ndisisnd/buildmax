@@ -193,6 +193,20 @@ def test_only_buildmax_helpers_and_only_during_the_ticket(ticket, repo):
 SCRIPTS = f'python3 -I -S "{ROOT}/src/buildmax'
 
 
+def test_the_reviewer_runs_its_own_script_and_edits_nothing(ticket, repo):
+    report = f'{SCRIPTS}/review.py" report a-b 1a2b <<\'EOF\'\nif (a) {{ "x" }}\nEOF'
+    for command, by, answer in (
+        (report, "buildmax:reviewer", True),
+        (report, HELPER, False),
+        (f'{SCRIPTS}/helper.py" finish R1 a', "buildmax:reviewer", False),
+    ):
+        call = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(repo.folder)}
+        assert allow.is_allowed({**call, "agent_id": "a1", "agent_type": by}) is answer
+    assert not asked("Edit", ticket / "a.py", repo.folder, agent="buildmax:reviewer")
+    text = (ROOT / "agents/reviewer.md").read_text()
+    assert re.search(r"^tools: (.*)$", text, re.MULTILINE)[1] == "Read, Glob, Grep, Bash"
+
+
 @pytest.mark.parametrize(
     ("command", "main", "helper"),
     [

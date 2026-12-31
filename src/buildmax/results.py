@@ -27,7 +27,7 @@ def run_check(  # noqa: PLR0913 - everything that can affect a result is an inpu
 ):
     """Reuse the saved pass of this check, or run it. Return the row that was logged.
 
-    `check()` returns an outcome and a detail for the log. Only the outcome "passed" is saved.
+    `check()` returns an outcome and a detail for the log, and a dict of more for it. Only the outcome "passed" is saved.
     `files` names every file in `worktree` that can affect the result, also one that is missing.
     `settings` is the command or anything else that JSON can hold, without the worktree's own path.
     A result that is `max_age` seconds old or more is not reused.
@@ -49,11 +49,11 @@ def run_check(  # noqa: PLR0913 - everything that can affect a result is an inpu
 
     clock = time.monotonic()
     try:
-        outcome, detail = check()
+        outcome, detail, *more = check()
     except BaseException as error:
         record("failed", f"{type(error).__name__}: {error}")
         raise
-    row = record(outcome, detail)
+    row = record(outcome, detail, **(more[0] if more else {}))
     if outcome == "passed" and before and fingerprint() == before:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8") as file:

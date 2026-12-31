@@ -18,26 +18,28 @@ sys.path.insert(0, os.path.join(ROOT, "src"))
 
 from buildmax import build, state
 
+# Which agent runs each script. The build belongs to the main thread.
+RUNS = {"build": None, "helper": "buildmax:helper", "review": "buildmax:reviewer"}
 KERMIT = os.path.join(ROOT, "skills", "kermit")
 # One command, with plain words after it, and text on stdin in which the shell changes nothing.
 SCRIPT = re.compile(
-    rf'python3 -I -S "{re.escape(ROOT)}/src/buildmax/(build|helper)\.py"[ \w.,-]*'
+    rf'python3 -I -S "{re.escape(ROOT)}/src/buildmax/(build|helper|review)\.py"[ \w.,-]*'
     r"( <<'EOF'\n(?:(?!EOF\n).*\n)*EOF)?\s*"
 )
 
 
 def is_allowed(call):
     tool, given = call["tool_name"], call["tool_input"]
-    helper = call.get("agent_id") and call.get("agent_type") == "buildmax:helper"
+    agent = call.get("agent_type") if call.get("agent_id") else None
     if tool == "Bash":
         found = SCRIPT.fullmatch(given["command"])
-        return bool(found) and (found[1] == "helper") == bool(helper)
+        return bool(found) and agent == RUNS[found[1]]
     path = os.path.join(call["cwd"], given.get("file_path") or given["notebook_path"])
     # A ".." after a symlink means one file to the system and another if dropped as text first.
     paths = {os.path.realpath(path), os.path.realpath(os.path.normpath(path))}
     if tool == "Read" and all(_inside(path, KERMIT) for path in paths):
         return True
-    return bool(helper) and all(map(_in_a_ticket, paths))
+    return agent == RUNS["helper"] and all(map(_in_a_ticket, paths))
 
 
 def _in_a_ticket(path):

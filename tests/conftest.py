@@ -1,10 +1,12 @@
+import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
-from buildmax import approve, state
+from buildmax import approve, build, helper, log, run_tests, state
 
 SPEC = """\
 # Download as CSV
@@ -38,6 +40,16 @@ As a bookkeeper, I want to download a month, so that I can use it elsewhere.
 - Q1 Which month comes first?
   Assumed: this month.
 """
+FILES = {
+    ".gitignore": "__pycache__\n.pytest_cache\n",
+    "pytest.ini": "[pytest]\npythonpath = .\n",
+    "pyproject.toml": 'name = "shop"\ndependencies = [\n    "httpx>=0.27",\n]\n',
+    ".cook/stack.lock.json": '{"parts": [{"root": ".", "stack": "python", "commands": '
+    '{"test": "uv run pytest", "lintFile": "lint {file}", "typecheck": "types"}}]}',
+}
+SMALL = SPEC.replace("Journey: critical", "Journey: not critical").replace("Critical", "Major")
+ALL = ("CSV-1.1", "CSV-1.2", "CSV-1.3")
+
 STAND_IN = Path(__file__).with_name("stand_in.sh")
 
 
@@ -76,7 +88,9 @@ class Repo:
 
     def git(self, *args):
         identity = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
-        subprocess.run(["git", *identity, *args], cwd=self.folder, check=True, capture_output=True)
+        command = ["git", *identity, *args]
+        done = subprocess.run(command, cwd=self.folder, check=True, capture_output=True, text=True)
+        return done.stdout.strip()
 
     def commit(self, name):
         (self.folder / name).write_text(name)
@@ -104,3 +118,90 @@ class Repo:
 @pytest.fixture
 def repo(tmp_path):
     return Repo(Path(tmp_path).resolve() / "repo")
+
+
+def planned(*criteria, after=()):
+    after = list(after)
+    return {"title": "A", "criteria": criteria, "after": after, "rule": "none", "why": "Small."}
+
+
+ONE = [planned(*ALL)]
+
+
+class Build:
+    def __init__(self, repo, programs, tickets):
+        self.repo, self.programs = repo, programs
+        self.where = (repo.common_dir, "feature")
+        build.start_build(*self.where, tickets)
+        build.next_steps(*self.where)
+
+    def ticket(self, id="T1"):
+        return state.load(self.repo.common_dir)["feature"]["tickets"][id]
+
+    def write(self, files, id="T1"):
+        folder = build.ticket_folder(self.repo.common_dir, self.ticket(id)["branch"])
+        for name, text in files.items():
+            with open(os.path.join(folder, name), "w") as file:
+                file.write(text)
+
+    def work(self, id="T1", *names):
+        return helper.Work(*self.where, id, names)
+
+    def red(self, id="T1", *names, why=""):
+        return helper.red(self.work(id, *names), why)
+
+    def finish(self, id="T1", *names, message="✨ feat: lines"):
+        return helper.finish(self.work(id, *names), message)
+
+    def rows(self, action):
+        return [row for row in log.rows(*self.where) if row["action"] == action]
+
+
+def run_quickly(suite, again=(), only=()):
+    """Stand in for `Suite.run`: run the tests here, because each start of pytest takes time."""
+    folder, found = Path(suite.folder), {}
+    paths = [folder / file for file in suite.files or () if file.startswith("test_")]
+    for path in paths if suite.files is not None else folder.glob("test_*.py"):
+        script = f"import sys; sys.path[0:0] = [{str(folder)!r}]\n{path.read_text()}"
+        before = set(sys.modules)
+        try:
+            space = {}
+            exec(script, space)  # noqa: S102
+            tests = {name: test for name, test in space.items() if name.startswith("test_")}
+        except (ImportError, SyntaxError) as error:
+            found[path.stem, "loading"] = f"E   {type(error).__name__}: {error}"
+            tests = {}
+        for name, test in tests.items():
+            try:
+                found[path.stem, name] = test()
+            except AssertionError:  # noqa: PERF203
+                found[path.stem, name] = "E   assert"
+        for name in set(sys.modules) - before:
+            del sys.modules[name]
+    return int(any(found.values())), found, ""
+
+
+@pytest.fixture
+def opened(repo, tmp_path, monkeypatch, request):
+    """Return a function that starts a build with these tickets."""
+    for name in ("GIT_AUTHOR", "GIT_COMMITTER"):
+        monkeypatch.setenv(f"{name}_NAME", "t")
+        monkeypatch.setenv(f"{name}_EMAIL", "t@example.com")
+    programs = Programs(tmp_path / "bin")
+    monkeypatch.setenv("PATH", f"{programs.bin}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.chdir(repo.folder)
+    monkeypatch.setattr(sys, "path", [*sys.path])
+    monkeypatch.setattr(sys, "dont_write_bytecode", True)
+    if "real_pytest" not in request.keywords:
+        monkeypatch.setattr(run_tests.Suite, "run", run_quickly)
+    programs.program("uv", f'shift; [ "$1" = ruff ] || exec "{sys.executable}" -m "$@"')
+    for name, text in FILES.items():
+        (repo.folder / name).parent.mkdir(exist_ok=True)
+        (repo.folder / name).write_text(text)
+    repo.git("add", ".")
+
+    def start(spec=SMALL, tickets=ONE):
+        repo.approved_spec(spec)
+        return Build(repo, programs, tickets)
+
+    return start

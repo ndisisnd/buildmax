@@ -4,6 +4,25 @@ All notable changes to this project will be documented here.
 
 ## 2027-01-01
 
+### [14] — Review a finished feature, and build without tickets by default
+
+When everything is built, a separate reviewer looks at the whole change by itself. It reports only Critical or Major problems, and a script refuses each finding without proof. A helper repairs what was found, and after two rounds the user decides about what is still open. Tickets are now off unless the user turns them on, because a small feature is built faster without them. This is phase 10 of the buildmax v0.1.0 plan.
+
+Spec: buildmax-v0.1.0 (.nxtup/in progress/buildmax-v0.1.0.md)
+
+- `agents/reviewer.md`: Added the reviewer, which cannot use the edit tools
+- `src/buildmax/review.py`: Added what the reviewer sees, the proof that each finding needs, and the findings that scripts make themselves: files that became too long, and unreliable tests
+- `src/buildmax/build.py`: Changed to start the review and the repairs, and to build without tickets unless the user says `with tickets` or sets `buildmax.tickets`
+- `src/buildmax/helper.py`: Changed to repair findings
+  - without tickets, files that the user edited stay out of the commit, and a commit that skipped its checks is checked again
+- `src/buildmax/decide.py`, `skills/cancel/SKILL.md`, `skills/retry/SKILL.md`: Changed so that the user can accept an open finding with a reason, or have it repaired
+- `src/buildmax/allow.py`: Changed so that the reviewer runs its own script without a question
+- `src/buildmax/run_tests.py`, `results.py`: Changed to log unreliable tests with their file
+- `src/buildmax/scans.py`, `state.py`: Added the shared list of files that nobody edits by hand, and the stored review
+- `skills/build/SKILL.md`, `split.md`: Changed so that the steps for tickets are read only when tickets are on
+- `tests/test_review.py`, `conftest.py`, `test_build.py`, `test_helper.py`, `test_claude_code.py`, `test_run_tests.py`: Added tests of these
+- Follow-up: the reviewer was tried on small features only
+
 ### [13] — Let helpers build the tickets
 
 `/buildmax:build` now builds an approved spec. Helpers write the tests first, show that they fail, write the code, and merge each finished ticket into the feature branch. A large ticket gets one helper for the tests and one for the code, which cannot approve a change to those tests. Three failed tries stop a ticket, and the user decides what happens next. The user can also cancel, or turn tickets off. This is phase 9 of the buildmax v0.1.0 plan.

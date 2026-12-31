@@ -14,6 +14,8 @@ LOCK_FILES = (
     *("uv.lock", "poetry.lock", "requirements.txt", "go.mod", "Cargo.lock"),
     *("gradle.lockfile", "pubspec.lock", "Package.resolved"),
 )
+# For git: all files but those that nobody edits by hand, and the hidden ones.
+EDITED = (":!.*", ":!*/.*", ":!*.snap", ":!*.min.*", *(f":!*{name}" for name in LOCK_FILES))
 TIMEOUT = 60  # Seconds. OSV-Scanner itself gives up after about 15 without internet.
 
 

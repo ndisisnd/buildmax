@@ -46,6 +46,7 @@ RULES = """Rules
 - Remove code that your change leaves unused.
 - Do not commit in another way, and leave CHANGELOG.md and the spec alone.
 - When the spec is wrong or misses something that you need, stop, and report what."""
+REPAIR = """A reviewer found these in the finished feature. Change only what these findings name, and give a test of the reviewer a place and a name that fit the project. Remove code that is not needed together with its tests."""
 RED = "{command} red {where}"
 TESTS = (
     (
@@ -81,7 +82,7 @@ CODE = (
 <One or two plain sentences: what a person can now do, and why.>
 
 Technical:
-- <path> — <change>
+- <path> — <change, with a line for each file that you changed>
 
 Spec: {ids} ({spec})
 EOF
@@ -108,10 +109,12 @@ class Work:
         unknown = set(names) - set(self.ticket["criteria"])
         if unknown:
             raise StateError(f"Not in ticket {ticket_id}: {', '.join(sorted(unknown))}.")
-        left = build.to_build(current, current["approved"])
+        left = build.to_build(current)
         self.criteria = {
             name: left[name] for name in names or self.ticket["criteria"] if name in left
         }
+        found = current.get("review", {}).get("findings", {})
+        self.findings = {name: found[name] for name in self.criteria if name in found}
         self.whole = self.ticket["branch"] == feature
         self.large = self.ticket["size"] == "large"
         self.folder = build.ticket_folder(common_dir, self.ticket["branch"])
@@ -202,10 +205,7 @@ def brief(work):
         steps = (*TESTS, "Stop, and report. Another helper writes the code.")
     else:
         steps = (*((LEAVE_TESTS,) if words["tests"] else ()), *CODE)
-    # Without the hidden files and the lock files, which no helper edits by hand.
-    names = work.git(
-        *("ls-files", "--", ":!.*", ":!*/.*", *(f":!*{name}" for name in scans.LOCK_FILES))
-    ).splitlines()
+    names = work.git("ls-files", "--", *scans.EDITED).splitlines()
     shown = ", ".join(names) if len(names) <= 300 else "too many to list"
     return "\n".join(
         [
@@ -215,6 +215,12 @@ def brief(work):
             "",
             "Criteria (ID | severity | text | test level)",
             *(f"- {name} | {text}" for name, text in work.criteria.items()),
+            *((REPAIR,) if work.findings else ()),
+            *(
+                f"\nThe reviewer's test for {name}, which fails now:\n{finding['test']}"
+                for name, finding in work.findings.items()
+                if finding.get("test")
+            ),
             "",
             RULES,
             "",
@@ -277,7 +283,7 @@ def red(work, why=""):
         if not reason
         and (
             any(_carries(names[test], name) for name in unproven)
-            or (not _has_id(names[test]) and any(_is_in(test, file) for file in new))
+            or (not _has_id(names[test]) and any(run_tests.is_in(test, file) for file in new))
         )
     ]
     if passed:
@@ -321,11 +327,6 @@ def _has_id(name):
     return re.search(r"[A-Z][A-Z0-9]*[\W_]\d+[\W_]\d+", name, re.IGNORECASE)
 
 
-def _is_in(test, file):
-    module = run_tests.module(file)
-    return f".{module}.".endswith(f".{run_tests.module(test[0])}.") or module in test[0]
-
-
 def _reason(text):
     lines = [line.strip() for line in text.strip().splitlines()]
     return next((line for line in lines if line.startswith("E ")), lines[0])[:200]
@@ -346,7 +347,7 @@ def finish(work, message):
         raise StateError("Stop, and report. Another helper writes the code of this ticket.")
     if not work.whole:
         _undo_own_commits(work)
-    files = work.changed_files()
+    message, files, own = _own_files(work, message)
     if not message and work.git("status", "--porcelain"):
         raise StateError("Give the commit message on stdin, as in your ticket.")
     reasons = message + work.git("log", "--format=%B", f"{work.since}..HEAD")
@@ -360,9 +361,9 @@ def finish(work, message):
             f"This adds a package without a reason: {', '.join(bare)}. Do without it, or add a line "
             f"to the commit message: `Package {bare[0]}: <why nothing else does it>`."
         )
-    checks.tidy(work.folder, files)
+    checks.tidy(work.folder, set(files) & set(own) if work.whole else files)
     _test(work)
-    _commit(work, message)
+    _commit(work, message, own)
     while not work.whole and not _merge(work):
         _take_in_others(work)
         _test(work)
@@ -382,6 +383,32 @@ def finish(work, message):
     )
 
 
+def _own_files(work, message):
+    """Return the message, all changed files, and those to commit.
+
+    Without tickets, the user can edit files in the same folder. So there the message names what the
+    helper changed, and names apart what it did not.
+    """
+    if not work.whole:
+        return message, work.changed_files(), ["."]
+    status = work.git("status", "--porcelain", "-z", "--no-renames", "-uall").split("\0")[:-1]
+    others = " ".join(re.findall(r"^Not mine:(.*)", message, re.MULTILINE))
+    message = re.sub(r"^Not mine:.*\n?", "", message, flags=re.MULTILINE).strip()
+
+    def named(file, text):
+        return re.search(rf"(?<![\w./-]){re.escape(file)}(?![\w/-]|\.\w)", text)
+
+    own = [line[3:] for line in status if not named(line[3:], others)]
+    unnamed = [file for file in own if not named(file, message)]
+    if message and unnamed:
+        raise StateError(
+            f"The commit message does not name these changed files: {', '.join(unnamed)}. Add a line "
+            "for each one that you changed. Leave the user's own files out of the commit with a line "
+            "`Not mine: <path>, <path>`."
+        )
+    return message, work.changed_files(), own
+
+
 def _undo_own_commits(work):
     """Make the helper's own commits one again, because they may have skipped the checks."""
     last = work.ticket.get("commit", work.since)
@@ -391,13 +418,26 @@ def _undo_own_commits(work):
 
 
 def _test(work):
+    before = len(log.rows(work.common_dir, work.feature))
     passed, shown = run_tests.run_tests(work.folder, work.since)
-    if not passed:
+    # An unreliable test does not stop a ticket, unless its repair is what the ticket is for.
+    again = any(
+        name in finding["text"]
+        for row in log.rows(work.common_dir, work.feature)[before:]
+        for _, name, *_ in row.get("unstable", ())
+        for finding in work.findings.values()
+    )
+    if not passed or again:
         raise FailedTryError(shown)
 
 
-def _commit(work, message):
-    work.git("add", "-A")
+def _commit(work, message, own=(".",)):
+    since = work.ticket.get("commit", work.ticket["base"])
+    skipped = work.whole and work.git("rev-parse", "HEAD").strip() != since
+    if work.whole:
+        work.git("reset", "-q")  # The user can have staged files of their own.
+    if own:
+        work.git("add", "-A", "--", *own)
     merging = os.path.exists(work.git("rev-parse", "--git-path", "MERGE_HEAD").strip())
     if merging or work.git("diff", "--cached", "--name-only"):
         # A merge has its own message already.
@@ -415,6 +455,15 @@ def _commit(work, message):
             lines = [line for line in made.stdout.splitlines() if not CONTENT.search(line)]
             shown = "\n".join(lines)[-4000:].strip()
             raise FailedTryError(f"The commit checks stopped this:\n{shown}")
+    if skipped and os.path.exists(os.path.join(work.folder, "prek.toml")):
+        # Not undone as above, because without tickets a commit can also be the user's.
+        command = ["prek", "run", "--from-ref", since, "--to-ref", "HEAD"]
+        checked = subprocess.run(
+            command, cwd=work.folder, check=False, capture_output=True, text=True
+        )
+        if checked.returncode:
+            shown = checked.stdout[-4000:].strip()
+            raise FailedTryError(f"A commit skipped its checks, and they fail:\n{shown}")
     work.save(commit=work.git("rev-parse", "HEAD").strip())
 
 

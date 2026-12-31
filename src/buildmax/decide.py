@@ -3,6 +3,9 @@
     decide.py cancel "[TICKET] [FEATURE]"
     decide.py retry "TICKET [FEATURE] [hint]"
 
+For a finding of the review, such as REV-2.1, `retry` has it repaired, and `cancel` accepts it for
+the reason that follows.
+
 It always ends with success, because Claude Code would show a failed command as its own error.
 """
 
@@ -38,7 +41,8 @@ def cancel(common_dir, feature, ticket_id):
         left = tickets[ticket_id]["criteria"]
         if waiting:
             shown.append(f"{', '.join(waiting)} waited for it, and will not be built either.")
-    shown.append(f"Not built: {', '.join(left)}. They stay in the spec.")
+    if left:
+        shown.append(f"Not built: {', '.join(left)}. They stay in the spec.")
     again = f"/buildmax:retry {ticket_id}" if ticket_id else "/buildmax:build"
     shown.append(f"To go on later, type `{again}`. Finished tickets are not built again.")
     text = "\n".join(shown)
@@ -58,6 +62,20 @@ def retry(common_dir, feature, ticket_id, hint):
     return f"Ticket {ticket_id} can go on. The user's hint: {hint or 'none'}"
 
 
+def judge(common_dir, feature, id, words, *, accept):
+    """Record that the user accepts a finding of the review, or wants it repaired."""
+    with change(common_dir, feature) as current:
+        if id not in build.to_build(current):
+            raise StateError(f"There is no open finding {id}.")
+        if accept and not words:
+            raise StateError(f"Give the reason too: `/buildmax:cancel {id} <reason>`")
+        current["review"]["findings"][id].update({"accepted": words} if accept else {"fix": True})
+    log.add(common_dir, feature, f"{'accept' if accept else 'repair'} finding", "passed", words, id)
+    if accept:
+        return f"Accepted {id} as it is, because {words}"
+    return f"{id} can go on. The user's hint: {words or 'none'}"
+
+
 def _open_ticket(tickets, ticket_id):
     if ticket_id not in tickets or tickets[ticket_id]["status"] == "done":
         raise StateError(f"There is no unfinished ticket {ticket_id or ''}.".replace(" .", "."))
@@ -67,12 +85,16 @@ def _open_ticket(tickets, ticket_id):
 def main(action, text):
     try:
         common_dir, branch = spec.place(os.getcwd())
-        found = re.match(r"\s*(T\d+\b)?\s*(\S*)\s*(.*)", text, re.IGNORECASE | re.DOTALL)
+        found = re.match(
+            r"\s*([TR]\d+\b|REV-\d+\.\d+)?\s*(\S*)\s*(.*)", text, re.IGNORECASE | re.DOTALL
+        )
         ticket_id, name, rest = (found[1] or "").upper(), found[2], found[3].strip()
         if name not in state.load(common_dir):
             name, rest = "", f"{name} {rest}".strip()
         feature = state.find(common_dir, branch, name)
-        if action == "retry":
+        if ticket_id.startswith("REV"):
+            print(judge(common_dir, feature, ticket_id, rest, accept=action == "cancel"))
+        elif action == "retry":
             print(retry(common_dir, feature, ticket_id, rest))
         elif rest:
             print(f"Nothing was cancelled, because `{rest}` is not a ticket or an open feature.")
