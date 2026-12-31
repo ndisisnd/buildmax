@@ -4,6 +4,22 @@ All notable changes to this project will be documented here.
 
 ## 2026-12-31
 
+### [9] — Write a spec with the user, and build only what they approved
+
+`/buildmax:spec` turns an idea into a short spec and checks it for gaps. Only the user can approve it, with `/buildmax:approve`, and a build does not start before that. When an approved spec changes, the user approves only what changed. This is phase 6 of the buildmax v0.1.0 plan.
+
+Spec: buildmax-v0.1.0 (.nxtup/in progress/buildmax-v0.1.0.md)
+
+- `skills/spec/SKILL.md`, `template.md`: Added the skill that writes or changes a spec, and the format
+- `skills/approve/SKILL.md`: Added the approval, which only the user can start, and which commits the approved spec
+- `src/buildmax/spec.py`: Added opening a feature on its own branch, the checks of a spec, and the list of what is not approved yet
+- `src/buildmax/approve.py`: Added the record of an approval
+- `src/buildmax/build.py`: Changed to refuse a build when the spec is missing, has problems, or is not approved and committed
+- `src/buildmax/state.py`: Added `find`, which tells which open feature a command means, and the approved text of each part
+- `tests/test_spec.py`, `test_state.py`, `test_build.py`, `conftest.py`: Added tests of the spec, the approval and the choice of feature
+- `tests/test_checks.py`, `test_claude_code.py`: Changed their preparation, because a build now needs a spec
+- Follow-up: two features that are open at the same time can pick the same ID prefix, which shows only once both specs are on one branch
+
 ### [8] — Check every commit before it is made
 
 A commit now stops when it has badly formatted or broken code, a secret, a package with a serious security problem, or a change that the project does not allow. The checks look only at what changed, and one that passed is not repeated, so a clean commit takes about a second. This is phase 5 of the buildmax v0.1.0 plan.

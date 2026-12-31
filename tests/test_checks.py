@@ -53,7 +53,8 @@ def ticket(project, tmp_path):
     """Open a build with ticket T1 in its own worktree, and return that folder."""
     folder = project.repo.worktree(tmp_path / "ticket", "ticket")
     state.create(project.repo.common_dir, "feature")
-    build.start_build(project.repo.common_dir, "feature", ["T1"])
+    with state.change(project.repo.common_dir, "feature") as current:
+        current.update(step="build", tickets={"T1": {"status": "todo"}})
     build.start_ticket(project.repo.common_dir, "feature", "T1", "ticket")
     return folder
 

@@ -2,6 +2,7 @@ import json
 import signal
 import subprocess
 import sys
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -14,7 +15,7 @@ HEALTHY = {"feature": BUILDING, "fix": {"step": "spec", "tickets": {}}}
 
 def write_raw(repo, text):
     path = Path(repo.common_dir, "buildmax", "state.json")
-    path.parent.mkdir()
+    path.parent.mkdir(exist_ok=True)
     path.write_text(text)
     return path
 
@@ -75,6 +76,24 @@ def test_an_invalid_change_is_not_saved(repo):
     with pytest.raises(state.StateError), state.change(repo.common_dir, "feature") as current:
         current["step"] = "deploy"
     assert state.load(repo.common_dir) == HEALTHY
+
+
+def test_a_command_finds_its_feature_and_asks_only_when_it_cannot_tell(repo):
+    find = partial(state.find, repo.common_dir)
+    with pytest.raises(state.StateError, match="No feature is open"):
+        find("main")
+
+    write_raw(repo, json.dumps({"feature": BUILDING}))
+    assert find("main") == "feature"
+
+    building = {"T1": {"status": "building", "branch": "feature-T1", "base": "abc"}}
+    write_raw(repo, json.dumps({**HEALTHY, "feature": {"step": "build", "tickets": building}}))
+    assert find("fix") == "fix"
+    assert find("feature-T1") == "feature"
+    assert find("main", "fix") == "fix"
+    for branch, name in [("main", ""), ("fix", "wrong")]:
+        with pytest.raises(state.StateError, match="feature, fix"):
+            find(branch, name)
 
 
 def test_processes_that_write_at_once_lose_nothing(repo):

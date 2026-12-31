@@ -2,6 +2,7 @@
 
     {<feature branch>: {
         "step": "spec" | "build" | "ship",
+        "approved": {<part of the spec>: <its text>},  # Only when the user approved the spec.
         "tickets": {<id>: {"status": "todo" | "building" | "done", "branch": ..., "base": ...}}}}
 
 Each open feature has its own entry. `base` is the commit where the ticket's own work begins.
@@ -74,6 +75,22 @@ def owner(common_dir, branch):
             if ticket.get("branch") == branch:
                 return feature, ticket_id
     return branch, None
+
+
+def find(common_dir, branch, name=""):
+    """Return the open feature that a command is about: by its name, by this branch, or the only one."""
+    features = load(common_dir)
+    if not features:
+        raise StateError("No feature is open. /buildmax:spec opens one.")
+    found = name or owner(common_dir, branch)[0]
+    if found in features:
+        return found
+    if len(features) == 1 and not name:
+        return next(iter(features))
+    raise StateError(
+        f"Which feature do you mean? Open are: {', '.join(features)}. "
+        "Give the same command again, with one of these names."
+    )
 
 
 @contextmanager

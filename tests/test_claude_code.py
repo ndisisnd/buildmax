@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from buildmax import build, state
+from buildmax import state
 
 ROOT = Path(__file__).parents[1]
 
@@ -35,7 +35,8 @@ def run_hook(tool, tool_input, cwd, agent_id=None, root=ROOT):
 @pytest.fixture
 def building(repo):
     state.create(repo.common_dir, "feature")
-    build.start_build(repo.common_dir, "feature", ["T1"])
+    with state.change(repo.common_dir, "feature") as current:
+        current["step"] = "build"
     return repo
 
 

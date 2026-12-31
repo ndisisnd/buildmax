@@ -1,11 +1,12 @@
 import pytest
+from conftest import SPEC
 
-from buildmax import build, state
+from buildmax import approve, build, state
 
 
 @pytest.fixture
 def open_build(repo):
-    state.create(repo.common_dir, "feature")
+    repo.approved_spec()
     build.start_build(repo.common_dir, "feature", ["T1", "T2"])
     return repo
 
@@ -19,6 +20,31 @@ def work_on(repo, branch):
     repo.git("switch", "-q", branch)
     repo.commit(f"work-{branch}")
     repo.git("switch", "-q", "feature")
+
+
+def test_a_build_starts_only_on_a_committed_spec_that_the_user_approved(repo):
+    state.create(repo.common_dir, "feature")
+
+    def refused(reason):
+        with pytest.raises(state.StateError, match=reason):
+            build.start_build(repo.common_dir, "feature", ["T1"])
+        assert state.load(repo.common_dir)["feature"]["step"] == "spec"
+
+    refused("no spec")
+    repo.write_spec(SPEC.replace("| Minor |", "| |"))
+    refused("problems")
+    repo.write_spec()
+    refused("/buildmax:approve")
+    approve.approve(repo.common_dir, "feature")
+    refused("not committed")
+    repo.git("add", "docs")
+    repo.git("commit", "-q", "-m", "spec")
+    repo.write_spec(SPEC.replace("every payment", "each payment"))
+    refused("/buildmax:approve")
+
+    repo.write_spec()
+    build.start_build(repo.common_dir, "feature", ["T1"])
+    assert state.load(repo.common_dir)["feature"]["step"] == "build"
 
 
 def test_resume_skips_finished_tickets_and_keeps_the_rest(open_build):

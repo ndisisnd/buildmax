@@ -1,7 +1,10 @@
 """The tickets of an open build, and how to pick up again after an interruption."""
 
+import os
 import subprocess
 
+from buildmax import spec
+from buildmax.scans import git
 from buildmax.state import StateError, change
 
 
@@ -9,8 +12,24 @@ def start_build(common_dir, feature, ticket_ids):
     with change(common_dir, feature) as current:
         if current["step"] != "spec":
             raise StateError(f"A build starts from the spec step, not from {current['step']}.")
+        _check_spec(common_dir, feature)
         current["step"] = "build"
         current["tickets"] = {ticket_id: {"status": "todo"} for ticket_id in ticket_ids}
+
+
+def _check_spec(common_dir, feature):
+    """Refuse a spec that the user has not approved in full, or that ticket branches would miss."""
+    found = spec.check(common_dir, feature)
+    if found.problems:
+        raise StateError(
+            "\n- ".join(["The spec has problems. Repair them first:", *found.problems])
+        )
+    if found.waiting:
+        waiting = spec.summary(found.parts, found.waiting)
+        raise StateError(f"Type /buildmax:approve first. You have not approved:\n{waiting}")
+    folder, name = os.path.split(found.path)
+    if git(folder, "status", "--porcelain", "--", name).stdout:
+        raise StateError("The approved spec is not committed yet. Commit it first.")
 
 
 def start_ticket(common_dir, feature, ticket_id, branch):
