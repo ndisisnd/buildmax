@@ -5,46 +5,46 @@ import subprocess
 from buildmax.state import StateError, change
 
 
-def start_build(common_dir, ticket_ids):
-    with change(common_dir) as state:
-        if state["step"] != "spec":
-            raise StateError(f"A build starts from the spec step, not from {state['step']}.")
-        state["step"] = "build"
-        state["tickets"] = {ticket_id: {"status": "todo"} for ticket_id in ticket_ids}
+def start_build(common_dir, feature, ticket_ids):
+    with change(common_dir, feature) as current:
+        if current["step"] != "spec":
+            raise StateError(f"A build starts from the spec step, not from {current['step']}.")
+        current["step"] = "build"
+        current["tickets"] = {ticket_id: {"status": "todo"} for ticket_id in ticket_ids}
 
 
-def start_ticket(common_dir, ticket_id, branch):
+def start_ticket(common_dir, feature, ticket_id, branch):
     """Record that work begins on `branch`, which must exist already."""
-    with change(common_dir) as state:
-        if state["tickets"][ticket_id]["status"] == "done":
+    with change(common_dir, feature) as current:
+        if current["tickets"][ticket_id]["status"] == "done":
             raise StateError(f"Ticket {ticket_id} is already done.")
-        base = _git(common_dir, "merge-base", _ref(state["feature"]), _ref(branch))
+        base = _git(common_dir, "merge-base", _ref(feature), _ref(branch))
         if base.returncode:
             raise StateError(f"Ticket {ticket_id} cannot start on {branch}: {base.stderr.strip()}")
-        state["tickets"][ticket_id] = {
+        current["tickets"][ticket_id] = {
             "status": "building",
             "branch": branch,
             "base": base.stdout.strip(),
         }
 
 
-def finish_ticket(common_dir, ticket_id):
-    with change(common_dir) as state:
-        state["tickets"][ticket_id]["status"] = "done"
+def finish_ticket(common_dir, feature, ticket_id):
+    with change(common_dir, feature) as current:
+        current["tickets"][ticket_id]["status"] = "done"
 
 
-def resume(common_dir):
+def resume(common_dir, feature):
     """Return the ids of the tickets that still need work, in order.
 
     First marks the tickets as done whose branch was merged into the feature branch by hand.
     """
-    with change(common_dir) as state:
-        for ticket_id, ticket in state["tickets"].items():
+    with change(common_dir, feature) as current:
+        for ticket_id, ticket in current["tickets"].items():
             if ticket["status"] == "building" and _is_merged(
-                common_dir, state["feature"], ticket_id, ticket
+                common_dir, feature, ticket_id, ticket
             ):
                 ticket["status"] = "done"
-        return [id for id, ticket in state["tickets"].items() if ticket["status"] != "done"]
+        return [id for id, ticket in current["tickets"].items() if ticket["status"] != "done"]
 
 
 def _is_merged(common_dir, feature, ticket_id, ticket):

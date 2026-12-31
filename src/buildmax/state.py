@@ -1,9 +1,10 @@
 """The saved state of a project: one JSON file, shared by all git worktrees of the repo.
 
-    {"feature": <feature branch>, "step": "spec" | "build" | "ship",
-     "tickets": {<id>: {"status": "todo" | "building" | "done", "branch": ..., "base": ...}}}
+    {<feature branch>: {
+        "step": "spec" | "build" | "ship",
+        "tickets": {<id>: {"status": "todo" | "building" | "done", "branch": ..., "base": ...}}}}
 
-`base` is the commit where the ticket's own work begins.
+Each open feature has its own entry. `base` is the commit where the ticket's own work begins.
 """
 
 import fcntl
@@ -40,18 +41,18 @@ def common_dirs(path):
 
 
 def load(common_dir):
-    """Return the saved state, or None when no feature is open."""
+    """Return all open features by branch name, empty when there are none."""
     path = _path(common_dir)
     try:
         with open(path, encoding="utf-8") as file:
             state = json.load(file)
         _check(state)
     except FileNotFoundError:
-        return None
+        return {}
     except (OSError, ValueError) as error:
         raise StateError(
             f"The buildmax state in {path} cannot be used: {error}. "
-            "Nothing was changed. Repair the file, or delete it to give up this feature's state."
+            "Nothing was changed. Repair the file, or delete it to forget every open feature."
         ) from error
     return state
 
@@ -59,20 +60,21 @@ def load(common_dir):
 def create(common_dir, feature):
     """Open a feature, named by its branch, at the spec step."""
     with _lock(common_dir):
-        current = load(common_dir)
-        if current:
-            raise StateError(f"The feature {current['feature']} is already open.")
-        _save(common_dir, {"feature": feature, "step": "spec", "tickets": {}})
+        state = load(common_dir)
+        if feature in state:
+            raise StateError(f"The feature {feature} is already open.")
+        state[feature] = {"step": "spec", "tickets": {}}
+        _save(common_dir, state)
 
 
 @contextmanager
-def change(common_dir):
-    """Yield the state to be modified, and save it when the block ends without an error."""
+def change(common_dir, feature):
+    """Yield one open feature to be modified, and save it when the block ends without an error."""
     with _lock(common_dir):
         state = load(common_dir)
-        if state is None:
-            raise StateError("No feature is open.")
-        yield state
+        if feature not in state:
+            raise StateError(f"The feature {feature} is not open.")
+        yield state[feature]
         try:
             _check(state)
         except ValueError as error:
@@ -86,15 +88,14 @@ def _path(common_dir):
 
 def _check(state):
     try:
-        if not isinstance(state["feature"], str):
-            raise TypeError("the feature is not a branch name")
-        if state["step"] not in ("spec", "build", "ship"):
-            raise ValueError(f"unknown step {state['step']!r}")
-        for ticket_id, ticket in state["tickets"].items():
-            if ticket["status"] not in ("todo", "building", "done"):
-                raise ValueError(f"unknown status {ticket['status']!r} of ticket {ticket_id}")
-            if ticket["status"] == "building" and not (ticket["branch"] and ticket["base"]):
-                raise ValueError(f"ticket {ticket_id} has no branch or base")
+        for feature in state.values():
+            if feature["step"] not in ("spec", "build", "ship"):
+                raise ValueError(f"unknown step {feature['step']!r}")
+            for ticket_id, ticket in feature["tickets"].items():
+                if ticket["status"] not in ("todo", "building", "done"):
+                    raise ValueError(f"unknown status {ticket['status']!r} of ticket {ticket_id}")
+                if ticket["status"] == "building" and not (ticket["branch"] and ticket["base"]):
+                    raise ValueError(f"ticket {ticket_id} has no branch or base")
     except (KeyError, TypeError, AttributeError) as error:
         raise ValueError(f"a part is missing or malformed ({error!r})") from error
 

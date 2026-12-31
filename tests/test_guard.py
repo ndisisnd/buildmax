@@ -4,15 +4,15 @@ from buildmax import state
 from buildmax.guard import refusal
 
 
-def set_step(repo, step):
-    state.create(repo.common_dir, "feature")
-    with state.change(repo.common_dir) as current:
+def open_feature(repo, step, feature="feature"):
+    state.create(repo.common_dir, feature)
+    with state.change(repo.common_dir, feature) as current:
         current["step"] = step
 
 
 @pytest.fixture
 def building(repo):
-    set_step(repo, "build")
+    open_feature(repo, "build")
     return repo
 
 
@@ -25,8 +25,16 @@ def test_main_thread_is_refused_and_helper_is_not(building, name):
 
 @pytest.mark.parametrize("step", ["spec", "ship"])
 def test_guard_is_off_outside_the_build_step(repo, step):
-    set_step(repo, step)
+    open_feature(repo, step)
     assert refusal(repo.folder / "app.py", by_helper=False) is None
+
+
+def test_refusal_names_every_feature_that_is_building_and_no_other(building):
+    open_feature(building, "build", "fix-label")
+    open_feature(building, "spec", "search")
+    reason = refusal(building.folder / "app.py", by_helper=False)
+    assert "feature, fix-label" in reason
+    assert "search" not in reason
 
 
 def test_repo_without_buildmax_is_left_alone(repo):

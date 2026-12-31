@@ -35,7 +35,7 @@ def run_hook(tool, tool_input, cwd, agent_id=None, root=ROOT):
 @pytest.fixture
 def building(repo):
     state.create(repo.common_dir, "feature")
-    build.start_build(repo.common_dir, ["T1"])
+    build.start_build(repo.common_dir, "feature", ["T1"])
     return repo
 
 

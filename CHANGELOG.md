@@ -4,6 +4,18 @@ All notable changes to this project will be documented here.
 
 ## 2026-12-31
 
+### [3] — Work on several features at once
+
+A repo can now have more than one feature open, so a quick bug fix can move ahead while a bigger feature is still being built. Changing one never affects the others.
+
+Spec: buildmax-v0.1.0 (.nxtup/in progress/buildmax-v0.1.0.md)
+
+- `src/buildmax/state.py`: Changed the saved state to one entry for each open feature, by branch name
+- `src/buildmax/build.py`: Changed each function to name the feature that it works on
+- `src/buildmax/guard.py`: Changed the refusal to cover any open build, and to name those that are building
+- `tests/`: Changed the tests of state, build, guard and the Claude Code hook to match, with two features writing at once
+- Follow-up: nothing closes a feature yet
+
 ### [2] — Remember where a build stands, and keep the main thread from building
 
 buildmax now remembers the open feature, its step and its tickets, so interrupted work can go on without repeating what is finished. During a build, only helper agents can edit code and tests with Claude Code's edit tools. This is phase 1 of the buildmax v0.1.0 plan.
