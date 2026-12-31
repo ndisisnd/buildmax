@@ -1,0 +1,20 @@
+[project]
+name = "buildmax"
+version = "0.1.0"
+description = "A light harness that takes web apps and tools from idea to live: spec, build, ship."
+requires-python = ">=3.9"  # The guard hook runs on whatever python3 is there; macOS ships 3.9.
+dependencies = []
+
+[dependency-groups]
+dev = ["pytest", "pytest-xdist", "ruff"]
+
+[build-system]
+requires = ["uv_build<0.12"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-n auto"
+
+[tool.ruff]
+line-length = 100

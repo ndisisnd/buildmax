@@ -4,6 +4,22 @@ All notable changes to this project will be documented here.
 
 ## 2026-12-31
 
+### [2] — Remember where a build stands, and keep the main thread from building
+
+buildmax now remembers the open feature, its step and its tickets, so interrupted work can go on without repeating what is finished. During a build, only helper agents can edit code and tests with Claude Code's edit tools. This is phase 1 of the buildmax v0.1.0 plan.
+
+Spec: buildmax-v0.1.0 (.nxtup/in progress/buildmax-v0.1.0.md)
+
+- `src/buildmax/state.py`: Added the saved state, one file shared by all worktrees of a repo
+  - writes are locked and swapped in whole; a damaged file is reported and never reset
+- `src/buildmax/build.py`: Added starting a build, starting and finishing a ticket, and resuming, also after a merge by hand
+- `src/buildmax/guard.py`: Added the rule that the main thread does not edit code or tests during a build
+- `src/buildmax/claude_code.py`, `hooks/hooks.json`, `.claude-plugin/plugin.json`: Added the connection to Claude Code, as a plugin whose hook blocks when it fails
+- `pyproject.toml`, `uv.lock`, `src/buildmax/__init__.py`: Added the Python package, with no packages needed at run time
+- `tests/`: Added 34 tests, which run without Claude Code
+- `.gitignore`: Added the leftovers of the Python tools
+- Follow-up: squash and rebase merges by hand are not recognised as finished work
+
 ### [1] — Set up the repo for buildmax
 
 The repo now has a changelog and a commit rule, so that every change to buildmax is explained in plain English from the start.
