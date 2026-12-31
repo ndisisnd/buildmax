@@ -4,6 +4,24 @@ All notable changes to this project will be documented here.
 
 ## 2027-01-01
 
+### [16] — Check an accepted feature and open its pull request
+
+When the user accepts a feature, buildmax now goes on by itself. It takes in the newest main branch, runs the last checks side by side, writes one changelog entry for the whole feature, and opens the pull request. A problem goes back to be repaired, or waits for the user, who can let anything pass with a reason, except a leaked secret. Helpers are also told to open all the files they need in one step. This is phase 12 of the buildmax v0.1.0 plan, with phases 1 and 2 of v0.2.0.
+
+Spec: buildmax-v0.1.0 (.nxtup/in progress/buildmax-v0.1.0.md)
+
+- `src/buildmax/ship.py`: Added the way from acceptance to the pull request
+- `src/buildmax/journeys.py`: Added the browser test of a journey that a spec calls critical
+- `src/buildmax/changelog.py`: Added the entry of a feature, with its form and number
+- `src/buildmax/branches.py`, `work.py`, `brief.py`: Moved here from `build.py` and `helper.py`, which had grown too long
+- `src/buildmax/scans.py`, `checks.py`: Added secrets in the history and exceptions with an end date, and changed the changelog check to pass once the build is finished
+- `src/buildmax/decide.py`, `skills/cancel/SKILL.md`, `skills/retry/SKILL.md`: Changed to let a problem pass with a reason, and to go on without another question
+- `src/buildmax/`, `skills/build/SKILL.md`: Changed the other scripts to fit these
+- `agents/helper.md`: Added the instruction to open all needed files in one step
+- `tests/`: Added tests of these
+- Measured: in 4 trial builds with that instruction, a helper read for 7.6 s on average (2,060 lines, 14 of them again, 0.9 failed tries). In 9 earlier builds without it, 4.7 s (124 lines, 3 again, 0.4 failed tries). The jobs differed, so this shows neither a gain nor a loss
+- Follow-up: the real GitHub and the real OSV-Scanner have not been tried
+
 ### [15] — Preview a feature with a testing guide
 
 After the review, buildmax runs the tests that prove the spec, and opens the finished feature for the user to try. The page holds a small testing guide: steps to check by hand, each with pass, fail and a comment, and a button that copies the results. Pasting them into Claude Code accepts the feature, or sends what failed back to be repaired. A project that is connected to Vercel or Cloudflare gets its preview online there, any other on the user's computer. This is phase 11 of the buildmax v0.1.0 plan.

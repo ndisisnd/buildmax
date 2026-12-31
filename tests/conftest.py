@@ -1,4 +1,6 @@
+import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -6,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from buildmax import approve, build, helper, log, run_tests, state
+from buildmax import accept, approve, branches, build, helper, log, review, run_tests, show, state
 
 SPEC = """\
 # Download as CSV
@@ -139,7 +141,7 @@ class Build:
         return state.load(self.repo.common_dir)["feature"]["tickets"][id]
 
     def write(self, files, id="T1"):
-        folder = build.ticket_folder(self.repo.common_dir, self.ticket(id)["branch"])
+        folder = branches.ticket_folder(self.repo.common_dir, self.ticket(id)["branch"])
         for name, text in files.items():
             with open(os.path.join(folder, name), "w") as file:
                 file.write(text)
@@ -205,3 +207,107 @@ def opened(repo, tmp_path, monkeypatch, request):
         return Build(repo, programs, tickets)
 
     return start
+
+
+# As vite builds a page of an app that lives under /shop/.
+PAGE = '<html><head><script type="module" src="/shop/assets/index.js"></script></head></html>'
+VITE = f"mkdir -p dist/assets && echo x > dist/assets/index.js && echo '{PAGE}' > dist/index.html"
+SERVES = 'echo "  Local:   http://localhost:$5/shop/"\nexec sleep 60'
+PACKAGE = {"scripts": {"build": "vite build"}, "devDependencies": {"vite": "8"}}
+LOCK = {"root": ".", "stack": "web", "packageManager": "npm"}
+LOCK["commands"] = {"test": "vitest"}
+TESTS = {
+    "test_a.py": "def test_csv_1_1_gives_all(): pass\ndef test_csv_1_2_keeps(): pass\n",
+    "test_b.py": "def test_other(): assert False\n",
+}
+GUIDE = """\
+do: Press Download.
+see: A file with "</script>" in its name.
+covers: CSV-1.1
+"""
+
+
+class App:
+    """A web app of which everything is built and reviewed."""
+
+    def __init__(self, build, opened):
+        self.build, self.repo, self.where, self.opened = build, build.repo, build.where, opened
+
+    def saved(self):
+        return state.load(self.repo.common_dir)["feature"]
+
+    def shown(self):
+        return self.saved()["preview"]
+
+    def commit(self, **files):
+        for name, text in files.items():
+            (self.repo.folder / name.replace("__", ".")).write_text(text)
+        self.repo.git("add", ".")
+        self.repo.git("commit", "-q", "--allow-empty", "-m", "work")
+
+    def reviewed(self):
+        with state.change(*self.where) as current:
+            build.finish_ticket(current, "T1")
+        commit = re.search(r"report feature (\w+)", review.brief(*self.where))[1]
+        review.report(*self.where, commit, "none")
+
+    def next(self):
+        return build.next_steps(*self.where)
+
+    def guide(self, text=GUIDE):
+        return build.next_steps(*self.where, text)
+
+    def paste(self, *marks, commit=None):
+        """Hand in results as the panel copies them."""
+        lines = [f"feature {commit or self.shown()['commit'][:12]}"]
+        lines += [f"Step {number}, {mark}" for number, mark in enumerate(marks, 1)]
+        return accept.answer(f"/buildmax:accept {chr(10).join(lines)}", str(self.repo.folder))
+
+    def page(self, name="buildmax-guide.js"):
+        [found] = Path(self.shown()["folder"]).glob(f"app/dist/**/{name}")
+        return found.read_text()
+
+    def data(self):
+        return json.loads(re.search(r"^\}\)\((.*)\);$", self.page(), re.MULTILINE)[1])
+
+
+@pytest.fixture
+def make(opened, repo, monkeypatch, tmp_path):
+    """Return a function that makes an app that is built and reviewed, with stand-ins for its tools."""
+    pages = []
+    monkeypatch.setattr(show.webbrowser, "open", pages.append)
+    (tmp_path / "temp").mkdir()
+    monkeypatch.setattr(show.tempfile, "tempdir", str(tmp_path / "temp"))
+    (repo.folder / "node_modules/.bin").mkdir(parents=True)
+    (repo.folder / ".git/info/exclude").write_text("node_modules\n.env.local\n.vercel\n")
+    (repo.folder / ".cook/stack.lock.json").write_text(json.dumps({"parts": [LOCK]}))
+    (repo.folder / "package.json").write_text(json.dumps(PACKAGE))
+    repo.git("add", ".")
+    apps = []
+
+    def make(spec=SMALL, tests=TESTS):
+        repo.git("branch", "main")
+        build = opened(spec, None)
+        build.programs.program("gitleaks", "echo '[]'")
+        build.programs.program("npm", VITE)
+        build.programs.program("vite", SERVES)
+        app = App(build, pages)
+        apps.append(app)
+        app.commit(**{name.replace(".", "__"): text for name, text in tests.items()})
+        app.reviewed()
+        return app
+
+    yield make
+    for app in apps:
+        show.close(*app.where)
+
+
+@pytest.fixture
+def app(make):
+    return make()
+
+
+@pytest.fixture
+def sound(make):
+    """An app of which every test passes."""
+    return make(tests={"test_a.py": TESTS["test_a.py"]})

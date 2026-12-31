@@ -353,8 +353,8 @@ class Suite:
                     file.write(f"exec({self._plugin(again, only)!r})")
                 env["PYTHONPATH"] = os.pathsep.join(filter(None, [temp, env.get("PYTHONPATH")]))
             command = " ".join([self.command, *map(shlex.quote, args)])
-            code, output = _run(command, self.folder, {**env, "NO_COLOR": "1"}, temp)
-            return code, _results(report), output
+            code, output = run_command(command, self.folder, {**env, "NO_COLOR": "1"}, temp)
+            return code, read_report(report), output
 
     def _vitest(self, report, again, only):
         mixed = "false" if again else "true"
@@ -407,7 +407,7 @@ class Suite:
         )
 
 
-def _run(command, folder, env, temp):
+def run_command(command, folder, env, temp):
     """Run a command, and stop it with all that it started when it takes too long."""
     with open(os.path.join(temp, "output"), "w+", encoding="utf-8", errors="replace") as output:
         # The commands that cook records are shell text.
@@ -433,7 +433,7 @@ def _run(command, folder, env, temp):
         return code, output.read()
 
 
-def _results(report):
+def read_report(report):
     """Read the report that both runners write in the same format."""
     try:
         cases = ElementTree.parse(report).iter("testcase")  # noqa: S314 - the runner wrote it.

@@ -16,7 +16,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, "src"))
 
-from buildmax import build, state
+from buildmax import branches, state
 
 # Which agent runs each script. The build belongs to the main thread.
 RUNS = {"build": None, "helper": "buildmax:helper", "review": "buildmax:reviewer"}
@@ -47,7 +47,7 @@ def _in_a_ticket(path):
         for current in state.load(common_dir).values():
             for ticket in current["tickets"].values():
                 if ticket["status"] == "building" and not ticket.get("stopped"):
-                    folder = os.path.realpath(build.ticket_folder(common_dir, ticket["branch"]))
+                    folder = os.path.realpath(branches.ticket_folder(common_dir, ticket["branch"]))
                     # No hidden files: they hold secrets and settings, such as .env and .git.
                     if _inside(path, folder) and "/." not in path[len(folder) :]:
                         return True

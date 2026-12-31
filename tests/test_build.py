@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from conftest import SPEC, Programs
 
-from buildmax import approve, build, decide, log, state
+from buildmax import approve, branches, build, decide, log, state
 
 SCRIPT = Path(build.__file__)
 CALM = SPEC.replace("Journey: critical", "Journey: not critical")
@@ -33,7 +33,7 @@ def saved(repo):
 
 
 def start(repo, ticket_id):
-    return Path(build.start_ticket(repo.common_dir, "feature", ticket_id))
+    return Path(branches.start_ticket(repo.common_dir, "feature", ticket_id))
 
 
 def next_steps(repo):

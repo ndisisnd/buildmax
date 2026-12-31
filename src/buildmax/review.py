@@ -16,8 +16,9 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from buildmax import build, log, run_tests, scans, spec, state
-from buildmax.helper import MISTAKE, TEST_FILE
+from buildmax import branches, build, log, run_tests, scans, spec, state
+from buildmax.helper import MISTAKE
+from buildmax.scans import TEST_FILE
 from buildmax.state import StateError, change
 
 KINDS = ("bug", "unused", "extra")
@@ -30,11 +31,11 @@ class Feature:
     """The commit of a finished feature, and what changed since the main branch or the last review."""
 
     def __init__(self, common_dir, feature, commit=None):
-        current = state.load(common_dir)[feature]
+        self.current = current = state.load(common_dir)[feature]
         if current["step"] != "build":
             raise StateError(f"{feature} is not being built now. Stop, and report this.")
         spec.spec_path(common_dir, feature)  # It says what to do when the branch is not in use.
-        self.folder = build.ticket_folder(common_dir, feature)
+        self.folder = branches.ticket_folder(common_dir, feature)
         self.commit = self.git("rev-parse", "--verify", f"{commit or 'HEAD'}^{{commit}}").strip()
         self.approved = current["approved"]
         self.review = current.get("review", {"rounds": 0, "findings": {}})
@@ -46,7 +47,7 @@ class Feature:
             )
         self.base = self._base(feature)
         self.changes = self._changes(self.base)
-        if last and last != self.commit and build.is_ancestor(self.folder, last, self.commit):
+        if last and last != self.commit and branches.is_ancestor(self.folder, last, self.commit):
             # Without what came from the main branch in the meantime.
             newer = self._changes(last)
             self.changes = {file: newer[file] for file in newer if file in self.changes}
@@ -64,13 +65,10 @@ class Feature:
 
     def _base(self, feature):
         """Return the commit where the feature left the main branch, also after it took in more."""
-        places = ("heads/main", "heads/master", "remotes/origin/HEAD")
-        names = self.git(
-            "for-each-ref", "--format=%(refname)", *(f"refs/{name}" for name in places)
-        )
-        if names:
-            return self.git("merge-base", self.commit, *names.split()).strip()
-        # The main branch has another name. Before the build, the feature's only commit is its spec.
+        places = branches.main_branches(self.folder, self.current)[1]
+        if places:
+            return self.git("merge-base", self.commit, *places).strip()
+        # The main branch is not known. Before the build, the feature's only commit is its spec.
         file = os.path.join(spec.SPECS, f"{feature}.md")
         return self.git("log", "--diff-filter=A", "--format=%H^", "--", file).split()[-1]
 

@@ -4,6 +4,7 @@
         "step": "spec" | "build" | "ship",
         "approved": {<part of the spec>: <its text>},  # Only when the user approved the spec.
         "built": {<criterion>: <its text>},
+        "main": <the branch where the feature began>,
         "tickets": {<id>: {
             "status": "todo" | "building" | "done",
             "branch": ..., "base": ...,  # `base` is the commit where the ticket's own work begins.
@@ -12,13 +13,17 @@
             "turn": "code" | "disputed" | "judge",  # Of a large ticket, after its tests failed.
             "changes": [<which tests changed after that, and why>],
             "message": <the commit message>,
+            "gate": {"name", "names", "code"},  # The check that stopped it last, and what it saw.
+            "passes": {<check>: {"code", "why"}},  # The user let this code past it.
             "tries": <failed ones>, "stopped": <why>}},  # T1 builds, and R1 repairs findings.
         "review": {
             "rounds": <finished ones>, "commit": <the one that the last round looked at>,
             "findings": {<id>: {
                 "text": ..., "test": <the reviewer's, which failed>,
                 "criteria": <of a failed acceptance test ACC-1.1, or failed step TRY-1.1>,
-                "fix": <it is repaired also after round two>, "accepted": <why>}}},
+                "fix": <it is repaired also after round two>, "accepted": <why>,
+                "commit": <with this code>, "what": <in short, what a check before the pull request
+                found>, "waits": <for the user>, "fingerprint", "there": <of a secret>}}},
         "risky": [<files behind critical journeys, API contracts and stored data>],
         "preview": {
             "commit": ..., "number": ..., "url": ...,
@@ -27,7 +32,8 @@
             "covers": {<criterion>: <its text>}, "tested": [<what only tests show>],
             "steps": [{"do", "see", "covers", "mark": "passed" | "failed" | None, "comment"}],
             "outcome": "accepted" | "failed" | None,  # What the user said.
-            "affected": [<criteria that changed since>], "reached": <by this commit>}}}
+            "affected": [<criteria that changed since>], "reached": <by this commit>},
+        "entry": {"text": <the changelog entry>, "commit": <what it describes>}}}
 
 Each open feature has its own entry. An older copy of this code can read the file too (see prek.py),
 so a new key is fine, and a new step or status is not.
@@ -83,13 +89,13 @@ def load(common_dir):
     return state
 
 
-def create(common_dir, feature):
+def create(common_dir, feature, **more):
     """Open a feature, named by its branch, at the spec step."""
     with _lock(common_dir):
         state = load(common_dir)
         if feature in state:
             raise StateError(f"The feature {feature} is already open.")
-        state[feature] = {"step": "spec", "tickets": {}}
+        state[feature] = {"step": "spec", "tickets": {}, **more}
         _save(common_dir, state)
 
 

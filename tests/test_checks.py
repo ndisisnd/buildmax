@@ -7,7 +7,7 @@ import shutil
 import pytest
 from conftest import STAND_IN, Programs
 
-from buildmax import checks, log, results, state
+from buildmax import checks, log, results, scans, state
 
 RUFF = "r=0; uv run ruff check {file} || r=1; uv run ruff format --check {file} || r=1; exit $r"
 NOTE_FOLDER = 'echo "$PWD" >> "$0.calls"\n'
@@ -294,7 +294,7 @@ def test_a_secret_stops_the_commit_and_is_never_shown_or_logged(project):
     passed, shown = project.check("secrets", ".")
 
     assert project.calls("gitleaks") == [
-        "git --pre-commit --staged --redact --no-banner --report-format json --report-path -",
+        "git --redact --no-banner --report-format json --report-path - --pre-commit --staged",
         str(project.folder),
     ]
     assert not passed
@@ -469,3 +469,38 @@ def test_a_ticket_branch_cannot_change_the_changelog_and_the_feature_branch_can(
     assert project.check("changelog", ".", "CHANGELOG.md")[0]
     rows = [(row["ticket"], row["outcome"]) for row in project.rows()]
     assert rows == [("T1", "failed"), (None, "passed")]
+
+
+def test_the_feature_branch_takes_the_entry_only_when_everything_is_built(project):
+    where = (project.repo.common_dir, "feature")
+    state.create(*where)
+    for status, passes in (("building", False), ("done", True)):
+        with state.change(*where) as current:
+            only = {"status": status, "branch": "feature", "base": "abc"}
+            current.update(step="build", tickets={"T1": only})
+        assert project.check("changelog", ".", "CHANGELOG.md")[0] is passes
+
+
+EXCEPTION = '[[IgnoredVulns]]\nid = "GHSA-1"\nreason = "Only used in tests"\neffectiveUntil = {}\n'
+
+
+@pytest.mark.parametrize(("until", "kept"), [("2999-01-01", True), ("2020-01-01", False)])
+def test_an_exception_for_a_package_holds_until_its_date(project, until, kept):
+    project.stage("osv-scanner.toml", EXCEPTION.format(until))
+    assert ('id = "GHSA-1"' in scans.exceptions(project.folder)) is kept
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        EXCEPTION.replace("Only used in tests", " ").format("2999-01-01"),
+        EXCEPTION.replace("effectiveUntil = {}", ""),
+        EXCEPTION.format("2999-01-01") + '[[PackageOverrides]]\nname = "a"\nignore = true\n',
+    ],
+)
+def test_an_exception_without_a_reason_or_a_date_stops_the_check(project, text):
+    project.stage("osv-scanner.toml", text)
+    project.stage("uv.lock", "x")
+    passed, shown = project.check("packages", ".", "uv.lock")
+    assert not passed
+    assert "needs an id, a reason and the last day" in shown

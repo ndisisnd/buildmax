@@ -2,7 +2,7 @@
 
 import re
 
-from buildmax import checks, helper, results, run_tests
+from buildmax import build, checks, helper, results, run_tests, scans
 
 
 def check(common_dir, feature, folder, current):
@@ -10,7 +10,7 @@ def check(common_dir, feature, folder, current):
     accepted = {  # By the user, who said why.
         name
         for id, found in current["review"]["findings"].items()
-        if id.startswith("ACC-") and "accepted" in found
+        if id.startswith("ACC-") and build.is_let_pass(common_dir, feature, current, found)
         for name in found["criteria"]
     }
     parts = {name: part.split(" | ") for name, part in current["approved"].items() if "." in name}
@@ -19,7 +19,7 @@ def check(common_dir, feature, folder, current):
     prefix = next(iter(parts)).split("-")[0]
     ids = "".join(f"[{letter}{letter.lower()}]" for letter in prefix) + r"[\W_]\d+[\W_]\d"
     tracked = sorted(run_tests.tracked(folder))
-    texts = {file: helper.read(folder, file) for file in tracked if helper.TEST_FILE.search(file)}
+    texts = {file: scans.read(folder, file) for file in tracked if scans.TEST_FILE.search(file)}
     texts = {file: text for file, text in texts.items() if re.search(ids, text)}
     problems = {}  # The criteria by what is wrong, because one mistake can break many tests.
 

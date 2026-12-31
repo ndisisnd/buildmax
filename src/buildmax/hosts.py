@@ -9,7 +9,9 @@ import subprocess
 
 from buildmax import scans
 
-LOGIN = re.compile(r"(vercel|wrangler) login|credentials|oken .*not valid|API_TOKEN|oauth/device")
+LOGIN = re.compile(
+    r"(vercel|wrangler|gh auth) login|credentials|oken .*not valid|API_TOKEN|oauth/device"
+)
 TIMEOUT = 300  # Seconds, for each command.
 
 
@@ -38,9 +40,7 @@ class Vercel:
         }
 
         def vercel(*args):
-            return _run(
-                ["vercel", *args], copy.folder, env, "npm install -g vercel", "vercel login"
-            )
+            return run(["vercel", *args], copy.folder, env, "npm install -g vercel", "vercel login")
 
         vercel("pull", "--yes", "--environment=preview")
         if not json.loads(vercel("list", "--json", "--yes", "--limit=1"))["deployments"]:
@@ -76,7 +76,7 @@ class Cloudflare:
         copy.build()
         output = os.path.join(copy.base, "wrangler.ndjson")
         # Unlike `wrangler versions upload`, this shares no data or settings with the live version.
-        _run(
+        run(
             ["wrangler", "preview", "--name", copy.name],
             copy.folder,
             {**copy.env, "WRANGLER_OUTPUT_FILE_PATH": output},
@@ -101,7 +101,7 @@ def connected(folders):
             yield host, found
 
 
-def _run(command, folder, env, install, login):
+def run(command, folder, env, install, login):
     """Return what the tool printed. An error can hold a secret, so its text is not shown."""
     shown = " ".join(command)
     try:

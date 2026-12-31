@@ -9,110 +9,17 @@ import sys
 from pathlib import Path
 
 import pytest
-from conftest import SMALL
+from conftest import GUIDE, SERVES, SMALL, TESTS, VITE, App
 
 from buildmax import accept, build, decide, helper, log, preview, review, show, state
 from buildmax.state import StateError
 
-# As vite builds a page of an app that lives under /shop/.
-PAGE = '<html><head><script type="module" src="/shop/assets/index.js"></script></head></html>'
-BUILDS = f"mkdir -p dist/assets && echo x > dist/assets/index.js && echo '{PAGE}' > dist/index.html"
-SERVES = 'echo "  Local:   http://localhost:$5/shop/"\nexec sleep 60'
-PACKAGE = {"scripts": {"build": "vite build"}, "devDependencies": {"vite": "8"}}
-LOCK = {"root": ".", "stack": "web", "packageManager": "npm", "commands": {"test": "vitest"}}
-TESTS = {
-    "test_a.py": "def test_csv_1_1_gives_all(): pass\ndef test_csv_1_2_keeps(): pass\n",
-    "test_b.py": "def test_other(): assert False\n",
-}
-GUIDE = """\
-do: Press Download.
-see: A file with "</script>" in its name.
-covers: CSV-1.1
-"""
 SPEC = SMALL.replace("| Minor |", "| Major |").replace(
     "\n## Out of scope",
     "\n### CSV-2 Sort\nAs a bookkeeper, I want order.\n\n"
     "| CSV-2.1 | Major | THE app SHALL sort by date. | unit |\n\n## Out of scope",
 )
 TWO = f"{GUIDE}\ndo: Look at the names.\nsee: Each name is whole.\ncovers: CSV-1.2, CSV-2.1\n"
-
-
-class App:
-    """A web app of which everything is built and reviewed."""
-
-    def __init__(self, build, opened):
-        self.build, self.repo, self.where, self.opened = build, build.repo, build.where, opened
-
-    def saved(self):
-        return state.load(self.repo.common_dir)["feature"]
-
-    def shown(self):
-        return self.saved()["preview"]
-
-    def commit(self, **files):
-        for name, text in files.items():
-            (self.repo.folder / name.replace("__", ".")).write_text(text)
-        self.repo.git("add", ".")
-        self.repo.git("commit", "-q", "--allow-empty", "-m", "work")
-
-    def reviewed(self):
-        with state.change(*self.where) as current:
-            build.finish_ticket(current, "T1")
-        commit = re.search(r"report feature (\w+)", review.brief(*self.where))[1]
-        review.report(*self.where, commit, "none")
-
-    def next(self):
-        return build.next_steps(*self.where)
-
-    def guide(self, text=GUIDE):
-        return build.next_steps(*self.where, text)
-
-    def paste(self, *marks, commit=None):
-        """Hand in results as the panel copies them."""
-        lines = [f"feature {commit or self.shown()['commit'][:12]}"]
-        lines += [f"Step {number}, {mark}" for number, mark in enumerate(marks, 1)]
-        return accept.answer(f"/buildmax:accept {chr(10).join(lines)}", str(self.repo.folder))
-
-    def page(self, name="buildmax-guide.js"):
-        [found] = Path(self.shown()["folder"]).glob(f"app/dist/**/{name}")
-        return found.read_text()
-
-    def data(self):
-        return json.loads(re.search(r"^\}\)\((.*)\);$", self.page(), re.MULTILINE)[1])
-
-
-@pytest.fixture
-def make(opened, repo, monkeypatch, tmp_path):
-    """Return a function that makes an app that is built and reviewed, with stand-ins for its tools."""
-    pages = []
-    monkeypatch.setattr(show.webbrowser, "open", pages.append)
-    (tmp_path / "temp").mkdir()
-    monkeypatch.setattr(show.tempfile, "tempdir", str(tmp_path / "temp"))
-    (repo.folder / "node_modules/.bin").mkdir(parents=True)
-    (repo.folder / ".git/info/exclude").write_text("node_modules\n.env.local\n.vercel\n")
-    (repo.folder / ".cook/stack.lock.json").write_text(json.dumps({"parts": [LOCK]}))
-    (repo.folder / "package.json").write_text(json.dumps(PACKAGE))
-    repo.git("add", ".")
-    apps = []
-
-    def make(spec=SMALL, tests=TESTS):
-        build = opened(spec, None)
-        build.programs.program("npm", BUILDS)
-        build.programs.program("vite", SERVES)
-        app = App(build, pages)
-        apps.append(app)
-        app.commit(**{name.replace(".", "__"): text for name, text in tests.items()})
-        app.reviewed()
-        return app
-
-    yield make
-    for app in apps:
-        show.close(*app.where)
-
-
-@pytest.fixture
-def app(make):
-    return make()
 
 
 running = show.is_running
@@ -277,7 +184,7 @@ def vercel(app, **answers):
     says = {
         "list": """echo '{"deployments": [{"id": "x"}]}'""",
         # As the real one, it links the pages from the folder of the app's own build.
-        "build": f"{BUILDS}; mkdir -p .vercel/output; cp -Rl dist .vercel/output/static",
+        "build": f"{VITE}; mkdir -p .vercel/output; cp -Rl dist .vercel/output/static",
         "deploy": 'cp -R .vercel/output/static "$0.sent"; '
         """echo '{"deployment": {"url": "https://shop-1.vercel.app"}}'""",
         **answers,
@@ -357,7 +264,8 @@ def test_a_python_tool_is_installed_in_a_throwaway_folder(opened, monkeypatch, t
 # The results
 
 
-def test_all_steps_passed_is_accepted_and_stops_the_preview(app):
+def test_all_steps_passed_is_accepted_and_stops_the_preview(sound):
+    app = sound
     app.guide()
     process = app.shown()["process"]
     shown = app.paste('passed: Press Download.\n  Comment: `rm x` is "nice"')
@@ -367,7 +275,7 @@ def test_all_steps_passed_is_accepted_and_stops_the_preview(app):
     assert row["outcome"] == "passed"
     assert row["commit"] == app.repo.git("rev-parse", "HEAD")
     assert '`rm x` is "nice"' in row["detail"]
-    assert "accepted" in app.next()
+    assert "changelog entry" in app.next()
     assert "already" in app.paste("FAILED")
 
 
@@ -404,11 +312,12 @@ def test_a_failed_step_is_repaired_and_only_what_it_affects_is_checked_again(mak
     assert "accepted" in app.paste("passed before", "passed before", "passed")
 
 
-def test_an_unexplained_change_after_acceptance_asks_for_every_step_again(app):
+def test_an_unexplained_change_after_acceptance_asks_for_every_step_again(sound):
+    app = sound
     app.guide()
     app.paste("passed")
     app.commit(README__md="words")
-    assert "accepted" in app.next()
+    assert "changelog entry" in app.next()
     app.commit(shop__py="NEW = 1\n")
     review.report(*app.where, app.repo.git("rev-parse", "HEAD"), "none")
     app.next()

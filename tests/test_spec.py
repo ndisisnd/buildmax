@@ -136,7 +136,9 @@ def test_a_new_feature_gets_its_branch_and_loses_no_work(repo):
     assert str(repo.folder / "docs/specs/csv-export.md") in shown
     assert (ROOT / "skills/spec/template.md").read_text() in shown
     assert branch(repo) == "csv-export"
-    assert state.load(repo.common_dir) == {"csv-export": {"step": "spec", "tickets": {}}}
+    assert state.load(repo.common_dir) == {
+        "csv-export": {"step": "spec", "tickets": {}, "main": "main"}
+    }
     assert (repo.folder / "first").read_text() == "changed"
     assert (repo.folder / "notes").read_text() == "new"
     assert logged(repo, "csv-export") == [("open spec", "passed")]

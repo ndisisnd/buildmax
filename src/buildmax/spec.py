@@ -59,7 +59,7 @@ def open_feature(folder, name):
         made = git(folder, "switch", "-q", "-c", name)
         if made.returncode:
             raise StateError(f"The branch {name} was not made. {made.stderr.decode().strip()}")
-    state.create(common_dir, name)
+    state.create(common_dir, name, **({"main": branch} if branch not in ("", name) else {}))
     log.add(common_dir, name, "open spec", "passed")
     return spec_path(common_dir, name)
 
@@ -80,6 +80,11 @@ def spec_path(common_dir, feature):
             f"The branch {feature} is not in use now. Run `git switch {feature}` first."
         )
     return os.path.join(found[0][len("worktree ") :], SPECS, f"{feature}.md")
+
+
+def folder_of(common_dir, feature):
+    """Return the folder that has the feature's branch."""
+    return spec_path(common_dir, feature)[: -len(f"/{SPECS}/{feature}.md")]
 
 
 def worktrees(common_dir):

@@ -4,7 +4,7 @@ user says about it. Only the hook in accept.py records that the user accepts."""
 import os
 import re
 
-from buildmax import build, criteria, helper, log, scans, show, spec, state
+from buildmax import branches, build, criteria, log, scans, ship, show, spec, state
 from buildmax.state import StateError, change
 
 STEPS = """The acceptance tests passed. Now write the guide with which the user tests the preview: few steps, in the order in which a person walks through the feature. Together they cover: {names}. One step can cover several.
@@ -34,8 +34,7 @@ Tell the user in plain English: the link and where it opened, what was built, wh
 
 def after_review(common_dir, feature, lines, guide=None):
     """Return what comes next. `guide` is the text of the steps, once the main thread wrote them."""
-    path = spec.spec_path(common_dir, feature)  # It says what to do when the branch is not in use.
-    folder = path[: -len(os.path.join(spec.SPECS, f"{feature}.md"))]
+    folder = spec.folder_of(common_dir, feature)  # It says when the branch is not in use.
     commit = scans.git(folder, "rev-parse", "HEAD").stdout.decode().strip()
     current = state.load(common_dir)[feature]
     approved, old = current["approved"], current.get("preview", {})
@@ -44,23 +43,26 @@ def after_review(common_dir, feature, lines, guide=None):
     }
     covers = serious or {name: part for name, part in approved.items() if "." in name}
     known = old.get("covers") == covers
-    if known and not guide and not build.changed_code(common_dir, old["commit"], commit):
-        if old["outcome"] == "accepted":
-            return f"The user accepted {feature}. Nothing is left to do: shipping comes in a later version."
-        if show.is_open(old):
-            return (
-                f"The preview of {feature} is open, and waits for the user's results: {old['url']}"
-            )
+    same = known and not branches.changed_code(common_dir, current, old["commit"], commit)
+    # The user can also go on without a preview, when the app cannot be shown.
+    if (same and old["outcome"] == "accepted") or any(
+        "preview" in found.get("criteria", ())
+        and build.is_let_pass(common_dir, feature, current, found)
+        for found in current["review"]["findings"].values()
+    ):
+        return ship.go_on(common_dir, feature, folder)
+    if same and not guide and show.is_open(old):
+        return f"The preview of {feature} is open, and waits for the user's results: {old['url']}"
     build.refuse_uncommitted(folder)
     problems = criteria.check(common_dir, feature, folder, current)
     if problems:
         return _repair(common_dir, feature, problems)
     if guide:
         steps, tested = _read_guide(guide, covers, approved)
-        before = _still_passed(common_dir, old, commit) if old else []
+        before = _still_passed(common_dir, current, commit) if old else []
         steps = [next((each for each in before if _same(each, step)), step) for step in steps]
     elif known:
-        steps, tested = _still_passed(common_dir, old, commit), old["tested"]
+        steps, tested = _still_passed(common_dir, current, commit), old["tested"]
     else:
         return _ask(feature, folder, covers, old)
     preview = {"commit": commit, "covers": covers, "steps": steps, "tested": tested}
@@ -69,7 +71,7 @@ def after_review(common_dir, feature, lines, guide=None):
         url, where = show.show(common_dir, feature, folder, preview)
     except show.BrokenError as reason:
         show.close(common_dir, feature)
-        return _repair(common_dir, feature, [("Critical", str(reason), [])])
+        return _repair(common_dir, feature, [("Critical", str(reason), ["preview"])])
     return "\n".join([*lines, OPENED.format(feature=feature, url=url, where=where)])
 
 
@@ -102,7 +104,7 @@ def _ask(feature, folder, covers, old):
     files = [
         name
         for name in changed.stdout.decode().splitlines()
-        if not helper.TEST_FILE.search(name) and not name.endswith((".md", ".json"))
+        if not scans.TEST_FILE.search(name) and not name.endswith((".md", ".json"))
     ]
     again = "".join(
         f"\ndo: {step['do']}\nsee: {step['see']}\ncovers: {step['covers']}\n"
@@ -142,14 +144,15 @@ def _read_guide(text, covers, approved):
     return steps, tested
 
 
-def _still_passed(common_dir, old, commit):
+def _still_passed(common_dir, current, commit):
     """Return the steps, where a pass stays only when what changed since cannot affect it."""
+    old = current["preview"]
     changed = {name.rpartition(".")[0] for name in old["affected"]}
 
     def is_hit(step):
         return any(name.rpartition(".")[0] in changed for name in step["covers"].split(", "))
 
-    unclear = build.changed_code(common_dir, old["reached"], commit) or (
+    unclear = branches.changed_code(common_dir, current, old["reached"], commit) or (
         changed and not any(map(is_hit, old["steps"]))
     )
     return [
@@ -195,12 +198,10 @@ def take_results(common_dir, feature, commit, marks):
     if outcome:
         show.close(common_dir, feature)
     shown = {
-        "accepted": f"The user accepted {feature}, which is the go-ahead to ship it. Shipping comes in "
-        "a later version of buildmax, so tell the user, and stop.",
-        # Not the build skill, because loading that would ask the user for permission.
+        "accepted": f"The user accepted {feature}, which is the go-ahead to ship it. Tell the user in "
+        f"one sentence that the last checks run now. Then {build.go_on(feature)}",
         "failed": f"Failed steps that go back to the build: {len(failed)}. Tell the user in one "
-        f"sentence. Then run `{build.SCRIPT} start {feature}`, and do what it prints. Run it again each "
-        "time an agent has ended, until it tells you to stop.",
+        f"sentence. Then {build.go_on(feature)}",
         None: f"The results are recorded, and nothing is accepted yet. Not checked: step "
         f"{', '.join(missing)}. The preview stays open: {preview['url']}",
     }[outcome]

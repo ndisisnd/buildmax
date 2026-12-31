@@ -10,9 +10,9 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
-from conftest import FILES, SMALL, SPEC, Build, planned
+from conftest import FILES, SMALL, SPEC, STAND_IN, Build, planned
 
-from buildmax import build, decide, helper, run_tests, state
+from buildmax import branches, build, decide, helper, run_tests, scans, state
 from buildmax.state import StateError
 
 TESTS = """
@@ -223,7 +223,7 @@ def test_a_new_package_needs_a_reason(proven):
 def test_new_packages_of_a_web_project_are_found():
     before = '{"dependencies": {"react": "1"}}'
     after = '{"dependencies": {"react": "2"}, "devDependencies": {"@x/y": "1"}}'
-    found = [helper.packages("package.json", text) for text in (before, after)]
+    found = [scans.packages("package.json", text) for text in (before, after)]
     assert found[1] - found[0] == {"@x/y"}
 
 
@@ -316,14 +316,16 @@ def test_a_small_ticket_that_changes_a_risky_file_gets_stronger_tests_before_the
 
 def test_the_folder_of_a_merged_ticket_goes_unless_it_holds_other_work(opened):
     build_ = opened(tickets=[planned("CSV-1.1"), planned("CSV-1.2", "CSV-1.3")])
-    folders = [build.ticket_folder(build_.repo.common_dir, f"feature-{id}") for id in ("T1", "T2")]
+    folders = [
+        branches.ticket_folder(build_.repo.common_dir, f"feature-{id}") for id in ("T1", "T2")
+    ]
     Path(folders[1], "notes.txt").write_text("mine")
     with state.change(*build_.where) as current:
         for id in ("T1", "T2"):
             build.finish_ticket(current, id)
     build.next_steps(*build_.where)
     assert [os.path.exists(folder) for folder in folders] == [False, True]
-    assert build.branch_exists(build_.repo.common_dir, "feature-T1")
+    assert branches.branch_exists(build_.repo.common_dir, "feature-T1")
 
 
 def test_a_criterion_that_changed_brings_the_test_helper_back(large):
@@ -425,6 +427,44 @@ def test_the_third_failed_try_stops_the_ticket_until_the_user_decides(proven, ca
     decide.main("retry", "T1 join them with a line break")
     proven.write({"csv_file.py": CODE})
     assert "Finished" in finish()[1]
+
+
+# What the user lets pass
+
+
+def test_the_user_lets_the_work_pass_one_check_for_this_code_only(proven, capsys):
+    proven.programs.program("gitleaks", "echo '[]'")
+    hook = proven.repo.folder / ".git/hooks/pre-commit"
+    hook.parent.mkdir(exist_ok=True)
+    hook.symlink_to(STAND_IN)
+    hook.with_name("pre-commit.script").write_text("echo bad style; exit 1")
+    proven.write({"csv_file.py": "def lines(names):\n    return 'wrong'\n"})
+    with pytest.raises(StateError, match=r"csv_1_1"):
+        proven.finish()
+    decide.main("cancel", "T1 nonsense")
+    assert "Nothing was cancelled" in capsys.readouterr().out
+
+    decide.main("cancel", "T1 the test is wrong")
+    assert "Now something else stops it: The commit checks stopped" in capsys.readouterr().out
+    assert "/buildmax:cancel T1 <reason>` to let" in build.next_steps(*proven.where)
+    proven.programs.program("gitleaks", """echo '[{"RuleID": "key"}]'; exit 1""")
+    decide.main("cancel", "T1 style does not matter")
+    assert "a secret can never pass" in capsys.readouterr().out
+    proven.programs.program("gitleaks", "echo '[]'")
+    decide.main("cancel", "T1 style does not matter")
+    assert "Finished" in capsys.readouterr().out
+    assert proven.rows("let pass")[0]["detail"] == "tests: the test is wrong"
+
+
+def test_what_the_user_let_pass_is_checked_again_when_the_code_changes(proven, monkeypatch):
+    monkeypatch.setattr(run_tests, "run_tests", lambda *_: (False, "red"))
+    with pytest.raises(StateError, match="red"):
+        proven.finish()
+    gate = proven.ticket()["gate"]
+    proven.work().save(passes={"tests": {"code": gate["code"], "why": "x"}})
+    proven.write({"csv_file.py": f"{CODE}\nmore = 1\n"})
+    with pytest.raises(StateError, match="red"):
+        proven.finish()
 
 
 # Cancel

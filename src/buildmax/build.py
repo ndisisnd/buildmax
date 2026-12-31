@@ -5,26 +5,35 @@ ticket stands for the whole feature, and its branch is the feature's own. With t
 of the feature `csv-export` is built on the branch `csv-export-T1`.
 """
 
-import json
 import os
 import re
-import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
-from threading import Lock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from buildmax import log, results, spec, state
-from buildmax.scans import NotRunError, call, git
+from buildmax import log, spec, state
+from buildmax.branches import (
+    ask_git,
+    changed_code,
+    is_ancestor,
+    ref,
+    remove_folders,
+    start_ticket,
+    ticket_folder,
+)
+from buildmax.scans import NotRunError, git
 from buildmax.state import StateError, change
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT, HELPER, REVIEW = (
     f'python3 -I -S "{os.path.join(HERE, name)}"' for name in ("build.py", "helper.py", "review.py")
 )
-ADDING = Lock()  # Git cannot list its worktrees while it adds one.
+GO_ON = (
+    "run `{} start {}` with a timeout of 10 minutes, and do what it prints. Run it again each time an "
+    "agent has ended, until it tells you to stop."
+)
 ROUNDS = 2  # Of the review, for each feature.
 SPLIT = os.path.join(spec.ROOT, "skills", "build", "split.md")
 # What makes a ticket large besides a Critical criterion, as the split names it.
@@ -32,14 +41,6 @@ RULES = {
     "data": "It migrates, moves or deletes stored data.",
     "api": "It adds or changes an API contract that other code relies on.",
     "journey": "It changes code of the core journey.",
-}
-# How to install exactly what a lock file says, from the shared cache where possible.
-INSTALLS = {
-    "package-lock.json": "npm ci --prefer-offline --no-audit --no-fund --loglevel=error",
-    "pnpm-lock.yaml": "pnpm install --frozen-lockfile --prefer-offline",
-    "yarn.lock": "yarn install --frozen-lockfile",
-    "bun.lock": "bun install --frozen-lockfile",
-    "uv.lock": "uv sync --locked",
 }
 
 
@@ -68,11 +69,26 @@ def start_build(common_dir, feature, split, files=()):
     log.add(common_dir, feature, "split spec", "passed", show(tickets))
 
 
+def go_on(feature):
+    """Return what the main thread does next. No skill, because loading one can ask the user."""
+    return GO_ON.format(SCRIPT, feature)
+
+
 def to_do(current):
-    """Return the text of each approved criterion, and of each finding that the user did not accept."""
+    """Return the text of each approved criterion, and of each finding that is to be repaired."""
     findings = current.get("review", {}).get("findings", {})
-    kept = {id: found["text"] for id, found in findings.items() if "accepted" not in found}
+    kept = {
+        id: found["text"] for id, found in findings.items() if not {"accepted", "waits"} & {*found}
+    }
     return {**current["approved"], **kept}
+
+
+def is_let_pass(common_dir, feature, current, finding):
+    """Return whether the user let this problem pass, for the code as it is now."""
+    commit = finding.get("commit")
+    return "accepted" in finding and not (
+        commit and changed_code(common_dir, current, commit, ref(feature))
+    )
 
 
 def to_build(current, parts=None):
@@ -98,7 +114,7 @@ def _whole(common_dir, feature, left):
         "size": "small",
         "reason": "Tickets are off.",
         "branch": feature,
-        "base": _git(folder, "rev-parse", "HEAD").stdout.strip(),
+        "base": ask_git(folder, "rev-parse", "HEAD").stdout.strip(),
         "started": time.time(),
     }
 
@@ -123,7 +139,7 @@ def check_spec(common_dir, feature):
     if found.waiting:
         waiting = spec.summary(found.parts, found.waiting)
         raise StateError(f"Type /buildmax:approve first. You have not approved:\n{waiting}")
-    root = found.path[: -len(os.path.join(spec.SPECS, f"{feature}.md"))]
+    root = spec.folder_of(common_dir, feature)
     needed = (os.path.relpath(found.path, root), "prek.toml", ".cook")
     missing = git(root, "status", "--porcelain", "--", *needed).stdout.decode().splitlines()
     if missing:
@@ -206,7 +222,7 @@ def next_steps(common_dir, feature, guide=None):
     `guide` is the text of the user's testing guide, when the main thread has just written it.
     """
     waiting = resume(common_dir, feature)
-    _remove_folders(common_dir, feature)
+    remove_folders(common_dir, feature)
     current = state.load(common_dir)[feature]
     tickets = current["tickets"]
 
@@ -214,7 +230,8 @@ def next_steps(common_dir, feature, guide=None):
         ticket = tickets[id]
         shown = f"{id}. {ticket['title']}: "
         if ticket.get("stopped"):
-            other = f"change the spec first, or type `/buildmax:cancel {id}`"
+            let = f"`/buildmax:cancel {id} <reason>` to let the work pass as it is, "
+            other = f"{let if 'gate' in ticket else ''}`/buildmax:cancel {id}` to drop it, or change the spec"
             if id[0] == "R":
                 finding = next(iter(_of(ticket, left)))
                 other = f"accept a finding, as in `/buildmax:cancel {finding} <reason>`"
@@ -279,7 +296,7 @@ def _review(common_dir, feature, current, lines, guide):
         )
     newer = ["all"]
     if "commit" in review:
-        newer = changed_code(common_dir, review["commit"], _ref(feature))
+        newer = changed_code(common_dir, current, review["commit"], ref(feature))
     if newer and not last:
         return "\n".join(lines) + (
             f"\nAll is built. Round {review['rounds'] + 1} of the review: start the agent "
@@ -304,12 +321,6 @@ def _review(common_dir, feature, current, lines, guide):
     return preview.after_review(common_dir, feature, lines, guide)
 
 
-def changed_code(common_dir, commit, other):
-    """Return the files that differ between two commits, without documents."""
-    places = ("--", ":!docs", ":!*README.md", ":!*CHANGELOG.md")
-    return _git(common_dir, "diff", "--name-only", commit, other, *places).stdout.splitlines()
-
-
 def note_affected(common_dir, current, commit, criteria):
     """Keep which criteria this work can affect, so that only their steps are checked again.
 
@@ -318,7 +329,11 @@ def note_affected(common_dir, current, commit, criteria):
     preview = current.get("preview")
     findings = current.get("review", {}).get("findings", {})
     names = [findings.get(id, {"criteria": [id]}).get("criteria") for id in criteria]
-    if preview and all(names) and not changed_code(common_dir, preview["reached"], commit[0]):
+    if (
+        preview
+        and all(names)
+        and not changed_code(common_dir, current, preview["reached"], commit[0])
+    ):
         affected = [*preview["affected"], *(name for each in names for name in each)]
         preview.update(reached=commit[1], affected=affected)
 
@@ -335,144 +350,13 @@ def _add_repair(common_dir, feature, findings):
             "size": "small",
             "reason": "It changes only what was found after the build.",
         }
-        if all(other.get("branch") == feature for other in tickets.values()):
-            base = _git(common_dir, "rev-parse", _ref(feature)).stdout.strip()
+        # Also where a conflict with the main branch waits in its folder.
+        if findings[0].startswith("MRG") or all(
+            other.get("branch") == feature for other in tickets.values()
+        ):
+            base = ask_git(common_dir, "rev-parse", ref(feature)).stdout.strip()
             ticket.update(status="building", branch=feature, base=base, started=time.time())
         tickets[f"R{sum(id[0] == 'R' for id in tickets) + 1}"] = ticket
-
-
-def start_ticket(common_dir, feature, ticket_id):
-    """Return the folder of a ticket, which has its branch and packages. Safe to run again."""
-    branch = state.load(common_dir)[feature]["tickets"][ticket_id].get("branch")
-    folder = branch and ticket_folder(common_dir, branch)
-    if folder and os.path.isdir(folder):
-        return folder
-    where = (common_dir, feature, ticket_id)
-    return logged(*where, "start ticket", _start, *where, branch)
-
-
-def _remove_folders(common_dir, feature):
-    """Remove the folder of each merged ticket. Its branch stays, and so does work in the folder."""
-    for ticket in state.load(common_dir)[feature]["tickets"].values():
-        branch = ticket.get("branch")
-        if ticket["status"] == "done" and branch and branch != feature:
-            folder = ticket_folder(common_dir, branch)
-            if os.path.isdir(folder):
-                _git(common_dir, "worktree", "remove", folder)  # Git refuses when it is not clean.
-
-
-def ticket_folder(common_dir, branch):
-    """Return the folder of a ticket, or of the feature when that is its branch."""
-    known = spec.worktrees(common_dir).get(branch)
-    if known:
-        return known[0][len("worktree ") :]
-    # Beside the project, where git, the linters and the tests of the project do not look.
-    return os.path.join(f"{os.path.dirname(common_dir)}-tickets", branch)
-
-
-def _start(common_dir, feature, ticket_id, recorded):
-    branch = recorded
-    if not recorded:
-        # A branch or folder with this name can hold work, such as that of a cancelled build.
-        branch, number = f"{feature}-{ticket_id}", 1
-        with ADDING:
-            while not _is_free(common_dir, feature, branch):
-                number += 1
-                branch = f"{feature}-{ticket_id}-{number}"
-    with ADDING:
-        folder = ticket_folder(common_dir, branch)
-        _add_folder(common_dir, feature, branch, folder, recorded)
-    for part in installs(folder):
-        logged(common_dir, feature, ticket_id, "install packages", install, *part)
-    # Recorded last, so that a start that failed or was interrupted begins again.
-    if not recorded:
-        with change(common_dir, feature) as current:
-            base = _git(common_dir, "rev-parse", _ref(branch)).stdout.strip()
-            current["tickets"][ticket_id].update(
-                status="building", branch=branch, base=base, started=time.time()
-            )
-    return folder
-
-
-def _is_free(common_dir, feature, branch):
-    """Return whether nothing is on this branch or in its folder, except an interrupted start."""
-    if _git(common_dir, "rev-list", f"{_ref(feature)}..{_ref(branch)}").stdout:
-        return False
-    known = spec.worktrees(common_dir).get(branch, [])
-    folder = os.path.join(f"{os.path.dirname(common_dir)}-tickets", branch)
-    if not os.path.exists(folder):
-        return not known or known[0] == f"worktree {folder}"
-    clean = known[:1] == [f"worktree {folder}"] and "locked initializing" not in known
-    return clean and not git(folder, "status", "--porcelain").stdout
-
-
-def _add_folder(common_dir, feature, branch, folder, recorded):
-    """Make the worktree, or go on with the one that an interrupted start left."""
-    known = spec.worktrees(common_dir).get(branch, [""])
-    if known[0] == f"worktree {folder}" and not os.path.exists(folder):
-        _git(common_dir, "worktree", "remove", folder)  # Git forgets the folder that is gone.
-        known = [""]
-    if known[0] == f"worktree {folder}":
-        made = _git(folder, "merge", "-q", "--ff-only", _ref(feature))
-    elif recorded:
-        made = _git(common_dir, "worktree", "add", "-q", folder, branch)
-    else:  # -B also takes a branch that is there, which has no commits of its own.
-        made = _git(common_dir, "worktree", "add", "-q", "-B", branch, folder, _ref(feature))
-    if made.returncode:
-        raise StateError(f"The folder {folder} could not be made. Git says: {made.stderr.strip()}")
-
-
-def installs(folder):
-    """Return the folder, lock file and command of each install that a ticket's folder needs."""
-    try:
-        with open(os.path.join(folder, ".cook", "stack.lock.json"), encoding="utf-8") as file:
-            roots = [part["root"] for part in json.load(file)["parts"]]
-    except FileNotFoundError:
-        roots = ["."]
-    found = {}
-    for root in roots:
-        # A part without a lock file of its own shares the one at the top.
-        places = [
-            (os.path.normpath(os.path.join(folder, base)), lock)
-            for base in (root, ".")
-            for lock in INSTALLS
-        ]
-        place = next((place for place in places if os.path.exists(os.path.join(*place))), None)
-        if place:
-            found[place] = (*place, INSTALLS[place[1]])
-    return found.values()
-
-
-def install(folder, lock, command):
-    try:
-        result = call(command.split(), folder)
-        failed, output = result.returncode, result.stdout
-    except OSError as error:
-        failed, output = True, str(error)
-    if failed:
-        says = "\n".join(output.strip().splitlines()[:5])
-        raise StateError(
-            f"The packages could not be installed in {folder}. `{command}` says:\n{says}\n"
-            f"Check the internet connection, and that {lock} is up to date. Then try again."
-        )
-    return command
-
-
-def logged(common_dir, feature, ticket_id, action, run, *args):
-    """Run a step of a ticket, log it with its duration, and return what it returned."""
-    row = results.run_check(
-        common_dir,
-        feature,
-        action,
-        lambda: ("passed", run(*args)),
-        worktree=None,
-        files=[],
-        settings=None,
-        tool_version=None,
-        ticket=ticket_id,
-        reusable=False,
-    )
-    return row["detail"]
 
 
 def unproven(ticket, criteria):
@@ -517,38 +401,19 @@ def resume(common_dir, feature):
                 continue
             if ticket["status"] != "building":
                 continue
-            tip = _git(common_dir, "rev-parse", "--verify", _ref(ticket["branch"])).stdout.strip()
+            tip = ask_git(common_dir, "rev-parse", "--verify", ref(ticket["branch"])).stdout.strip()
             if not tip:
                 ticket["stopped"] = (
                     f"Its branch {ticket['branch']} is gone, so it is not known if its work was "
                     "merged. Try again builds it anew."
                 )
-            elif tip != ticket["base"] and is_ancestor(common_dir, tip, _ref(feature)):
+            elif tip != ticket["base"] and is_ancestor(common_dir, tip, ref(feature)):
                 finish_ticket(current, id)
             elif ticket.get("turn") == "disputed":  # The next helper judges the changed tests.
                 ticket["turn"] = "judge"
             elif unproven(ticket, _of(ticket, left)):  # Also when the spec changed since.
                 ticket.pop("turn", None)
         return [id for id, ticket in current["tickets"].items() if ticket["status"] != "done"]
-
-
-def is_ancestor(folder, commit, other):
-    found = _git(folder, "merge-base", "--is-ancestor", commit, other)
-    if found.returncode > 1:
-        raise StateError(f"Git could not compare {commit} and {other}: {found.stderr.strip()}")
-    return found.returncode == 0
-
-
-def branch_exists(common_dir, branch):
-    return not _git(common_dir, "rev-parse", "--verify", _ref(branch)).returncode
-
-
-def _ref(branch):
-    return f"refs/heads/{branch}"
-
-
-def _git(folder, *args):
-    return subprocess.run(["git", "-C", folder, *args], check=False, capture_output=True, text=True)
 
 
 def read_blocks(text, lists):
@@ -571,7 +436,8 @@ def read_blocks(text, lists):
 def main(action, name=""):
     """Run `check [FEATURE] [with | no tickets]` or `start FEATURE`, or one that reads from stdin:
 
-    `split` the tickets, `steps` the user's testing guide, or `wrong` what the user found.
+    `split` the tickets, `steps` the user's testing guide, `wrong` what the user found, or `entry`
+    the entry in the changelog.
     """
     common_dir, branch = spec.place(os.getcwd())
     said = re.search(r"\b(with|no) tickets\b", name)
@@ -583,7 +449,7 @@ def main(action, name=""):
     elif action == "check" and state.load(common_dir)[feature]["step"] == "spec":
         found = check_spec(common_dir, feature)
         left = to_build(state.load(common_dir)[feature], found.parts)
-        setting = _git(common_dir, "config", "--bool", "buildmax.tickets").stdout
+        setting = ask_git(common_dir, "config", "--bool", "buildmax.tickets").stdout
         if left and (said[1] == "with" if said else setting == "true\n"):
             with open(SPLIT, encoding="utf-8") as file:
                 steps = file.read().replace("SCRIPT", SCRIPT).replace("FEATURE", feature)
@@ -595,6 +461,10 @@ def main(action, name=""):
 
         print(preview.take_trouble(common_dir, feature, sys.stdin.read()))
         return
+    if action == "entry":
+        from buildmax import changelog  # noqa: PLC0415 - it uses this module.
+
+        changelog.take(common_dir, feature, sys.stdin.read())
     tickets = state.load(common_dir)[feature]["tickets"]
     if action in ("check", "split") and any(
         ticket.get("branch") != feature for ticket in tickets.values()

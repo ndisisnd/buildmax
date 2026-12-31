@@ -1,6 +1,6 @@
 ---
 name: build
-description: Build a feature from its approved spec up to the preview, or go on with a build. Use it when the user asks to build a feature that has a spec, to see its preview, or says that something is wrong in the preview.
+description: Build a feature from its approved spec up to the pull request, or go on with a build. Use it when the user asks to build a feature that has a spec, to see its preview, or says that something is wrong in the preview.
 argument-hint: "[feature, only when several are open] [with tickets | no tickets]"
 allowed-tools: Bash(python3 -I -S "${CLAUDE_PLUGIN_ROOT}/src/buildmax/build.py" *)
 ---
@@ -12,7 +12,7 @@ Do what the text above says comes next. When it names nothing to do, show it to 
 Agents write, run and review all code and tests. You never do, also not by a shell command. Only the user turns tickets on or off, by saying so.
 
 - Start all the agents that it names in one message, with the Agent tool and the prompt as it is printed.
-- Each time an agent reports, run this alone, without `cd`, with the name of the spec's feature. It says what comes next. Leave an agent that still works alone.
+- Each time an agent reports, run this alone, without `cd`, with the name of the spec's feature and a timeout of 10 minutes. It says what comes next. Leave an agent that still works alone.
 
 ```
 python3 -I -S "${CLAUDE_PLUGIN_ROOT}/src/buildmax/build.py" start <feature>

@@ -18,7 +18,7 @@ import webbrowser
 from contextlib import suppress
 from pathlib import Path
 
-from buildmax import build, checks, helper, hosts, run_tests, scans, state
+from buildmax import branches, build, checks, hosts, run_tests, scans, state
 from buildmax.state import StateError, change
 
 GUIDE = "buildmax-guide.js"
@@ -76,7 +76,7 @@ class Copy:
         if not pages:
             raise BrokenError("The build of the app made no page.")
         for page in pages:
-            text, place, path = helper.read("", page), os.path.dirname(page), "/"
+            text, place, path = scans.read("", page), os.path.dirname(page), "/"
             _write(os.path.join(place, GUIDE), _script(self.guide))
             if GUIDE in text:
                 continue  # `vercel build` makes two links to one file.
@@ -134,7 +134,7 @@ def show(common_dir, feature, folder, preview):
             current["preview"].update(url=url, folder=copy.base if os.path.isdir(copy.base) else "")
         return url
 
-    url = build.logged(common_dir, feature, None, "open preview", start)
+    url = branches.logged(common_dir, feature, None, "open preview", start)
     webbrowser.open(url)
     return url, " ".join(said)
 
@@ -183,23 +183,21 @@ def _serve(common_dir, feature, copy, port):
             current["preview"]["process"] = [process.pid, _started(process.pid)]
         end = time.monotonic() + START
         while process.poll() is None and time.monotonic() < end:
-            found = re.search(r"Local:\s+(http\S+)", helper.read("", output))
+            found = re.search(r"Local:\s+(http\S+)", scans.read("", output))
             if found:
                 return found[1]
             time.sleep(0.03)
         _stop([process.pid, _started(process.pid)])
         port = None  # Another program can have it.
-    raise StateError(f"The app did not start: {run_tests.short(helper.read('', output))}")
+    raise StateError(f"The app did not start: {run_tests.short(scans.read('', output))}")
 
 
 def _install(copy, said):
     """Install a tool in the throwaway folder, and open the guide as a page of its own."""
     commands = [f"cd {shlex.quote(os.path.join(copy.base, 'try'))}"]
-    package = json.loads(helper.read(copy.folder, "package.json") or "{}")
+    package = json.loads(scans.read(copy.folder, "package.json") or "{}")
     ready = True
-    if re.search(
-        r"^\[project\.scripts\]", helper.read(copy.folder, "pyproject.toml"), re.MULTILINE
-    ):
+    if re.search(r"^\[project\.scripts\]", scans.read(copy.folder, "pyproject.toml"), re.MULTILINE):
         places = {"UV_TOOL_DIR": "tools", "UV_TOOL_BIN_DIR": "bin"}
         places = {name: os.path.join(copy.base, place) for name, place in places.items()}
         copy.run("uv", "tool", "install", copy.folder, **places)
@@ -273,13 +271,13 @@ def _stop(process):
 
 
 def _is_app(folder, part):
-    text = helper.read(os.path.join(folder, part["root"]), "package.json")
-    return "vite" in helper.packages("package.json", text)
+    text = scans.read(os.path.join(folder, part["root"]), "package.json")
+    return "vite" in scans.packages("package.json", text)
 
 
 def _script(guide):
     # Text such as </script> does no harm, because this is not inside a page.
-    source = helper.read(build.HERE, "guide.js")
+    source = scans.read(build.HERE, "guide.js")
     return source.replace("GUIDE_DATA", json.dumps(guide))
 
 

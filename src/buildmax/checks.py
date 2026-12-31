@@ -51,6 +51,7 @@ class Commit:
         self.common_dir = next(state.common_dirs(root))
         branch = _text(root, "symbolic-ref", "--short", "-q", "HEAD").strip() or "HEAD"
         self.feature, self.ticket = state.owner(self.common_dir, branch)
+        self.branch = branch
 
     def run(self, name, check, **inputs):
         inputs = {"files": [], "settings": None, "tool_version": None, **inputs}
@@ -172,7 +173,7 @@ def versions(part, root):
     manager = part.get("packageManager")
     program, *names = VERSIONS.get(manager, (None,))
     folders = (os.path.join(root, part["root"]), root)
-    version = _version(program)
+    version = version_of(program)
     if version and manager == "npm":
         # The list differs between `npm install` and `npm ci`, also when the packages are the same.
         for folder in folders:
@@ -229,8 +230,8 @@ def check_secrets(commit):
     found = []
 
     def run():
-        found.extend(scans.staged_secrets(commit.root))
-        places = [f"{rule} in {file}, line {line}" for rule, file, line, _ in found]
+        found.extend(scans.secrets(commit.root, *scans.STAGED))
+        places = [f"{rule} in {file}, line {line}" for _, rule, file, line, _ in found]
         return "failed" if found else "passed", "; ".join(places)
 
     staged, others = commit.content()
@@ -239,7 +240,7 @@ def check_secrets(commit):
         run,
         files=others,
         settings=[scans.SECRETS, staged, _text(commit.root, "rev-parse", "-q", "--verify", "HEAD")],
-        tool_version=_version("gitleaks"),
+        tool_version=version_of("gitleaks"),
     )
     if found:
         print(
@@ -253,39 +254,57 @@ def check_secrets(commit):
     return not found
 
 
-def check_packages(commit, files, before="HEAD"):
-    """Stop for a serious problem in a package that these lock files have and `before` has not."""
-    serious = []
+def package_problems(commit, files, before="HEAD"):
+    """Log what is wrong with the packages in these lock files, and return it in three lists."""
+    found = [[], [], []]
 
     def run():
-        found, others = scans.new_package_problems(commit.root, files, before)
-        serious.extend(found)
-        outcome = "failed" if serious else "warning" if others else "passed"
-        return outcome, "; ".join(serious + others)
+        found[:] = scans.new_package_problems(commit.root, files, before)
+        serious, *others = found
+        outcome = "failed" if serious else "warning" if any(others) else "passed"
+        return outcome, "; ".join([*serious, *others[0], *others[1]])
 
     commit.run(
         "packages",
         run,
         files=files,
-        settings=_text(commit.root, "ls-tree", before, "--", *files),
-        tool_version=_version("osv-scanner"),
+        settings=[
+            _text(commit.root, "ls-tree", before, "--", *files),
+            scans.exceptions(commit.root),
+        ],
+        tool_version=version_of("osv-scanner"),
         max_age=DAY,
     )
+    return found
+
+
+def check_packages(commit, files):
+    """Stop for a serious problem in a package that this commit adds."""
+    serious = package_problems(commit, files)[0]
     if serious:
         print("This commit adds a package with a serious security problem:", *serious, sep="\n- ")
         print("Take a version without the problem, or another package, and commit again.")
+        print(
+            "Only when there is none, and the user has agreed: an exception in "
+            f"{scans.EXCEPTIONS}, with its id, `reason` and `effectiveUntil` under [[IgnoredVulns]]."
+        )
     return not serious
 
 
 def check_changelog(commit):
-    commit.run("changelog", lambda: ("failed" if commit.ticket else "passed", ""), reusable=False)
-    if commit.ticket:
+    """Keep CHANGELOG.md for the one entry that comes when all is built. A merge can bring others."""
+    tickets = state.load(commit.common_dir).get(commit.feature, {}).get("tickets", {}).values()
+    open_ = commit.branch != commit.feature or any(each["status"] != "done" for each in tickets)
+    merging = scans.git(commit.root, "rev-parse", "-q", "--verify", "MERGE_HEAD").stdout
+    refused = bool(commit.ticket) and open_ and not merging
+    commit.run("changelog", lambda: ("failed" if refused else "passed", ""), reusable=False)
+    if refused:
         print(
             f"This is the branch of ticket {commit.ticket}, and it cannot change CHANGELOG.md. "
             "buildmax writes one entry for the whole feature later.\n"
             "Run `git restore --staged CHANGELOG.md`, and commit again."
         )
-    return not commit.ticket
+    return not refused
 
 
 def main(check, root, *files):
@@ -314,7 +333,7 @@ def _text(root, *args):
     return scans.git(root, *args).stdout.decode(errors="surrogateescape")
 
 
-def _version(program):
+def version_of(program):
     """Return what changes when the program is updated, without the time it takes to ask it."""
     path = shutil.which(program) if program else None
     if not path:
