@@ -1,7 +1,33 @@
+import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
+
+STAND_IN = Path(__file__).with_name("stand_in.sh")
+
+
+class Programs:
+    """A folder for the PATH, with stand-ins that note how they were called."""
+
+    def __init__(self, folder):
+        self.bin = folder
+        folder.mkdir()
+
+    def program(self, name, script="", folder=None):
+        """Add a program that runs `script`, or change what it does."""
+        path = (folder or self.bin) / name
+        if not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.symlink_to(STAND_IN)
+        path.with_name(f"{name}.script").write_text(script)
+
+    def real_program(self, name):
+        (self.bin / name).symlink_to(shutil.which(name))
+
+    def calls(self, name):
+        path = self.bin / f"{name}.calls"
+        return path.read_text().splitlines() if path.exists() else []
 
 
 class Repo:

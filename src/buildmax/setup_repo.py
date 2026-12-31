@@ -10,7 +10,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from buildmax import log, tools
+from buildmax import log, prek, tools
 
 START, END = "<!-- buildmax -->", "<!-- /buildmax -->"
 CHANGELOG = "# Changelog\n\nAll notable changes to this project will be documented here.\n"
@@ -23,7 +23,7 @@ Exception, which wins over the kermit skill and any other commit rule in this fi
 {END}"""
 
 
-class Refused(Exception):
+class RefusedError(Exception):
     """Setup cannot go ahead. The message is meant for the user."""
 
 
@@ -31,19 +31,23 @@ def set_up(folder):
     """Set up the repo that contains `folder`, and return what was done."""
     found = _git(folder, "rev-parse", "--show-toplevel", "--git-common-dir")
     if found.returncode:
-        raise Refused(
+        raise RefusedError(
             "this folder is not inside a git repository. "
             "Run `git init`, or start Claude Code in your project."
         )
     root, common_dir = found.stdout.splitlines()
+    common_dir = os.path.realpath(os.path.join(folder, common_dir))  # It may be relative.
     writes, done = _plan(root)
     for path, text in writes.items():
         with open(path, "w", encoding="utf-8", newline="") as file:
             file.write(text)
     added, not_done = tools.add_tools(root)
+    try:
+        added += prek.add_checks(root, common_dir)
+    except tools.NotDoneError as reason:
+        not_done.append(str(reason))
     done += added + [f"Not done: {reason}" for reason in not_done]
     branch = _git(folder, "symbolic-ref", "--short", "-q", "HEAD").stdout.strip() or "HEAD"
-    common_dir = os.path.join(folder, common_dir)  # git may give it relative to the folder.
     outcome = "failed" if not_done else "passed"
     log.add(common_dir, branch, "setup", outcome, "; ".join(done) or "nothing to change")
     return done
@@ -67,14 +71,14 @@ def _plan(root):
                 with open(path, encoding="utf-8", newline="") as file:
                     old = file.read()
         except (OSError, ValueError) as error:
-            raise Refused(f"{name} cannot be read: {error}") from error
+            raise RefusedError(f"{name} cannot be read: {error}") from error
         new, verb = _with_block(old, name)
         if new != old:
             writes[path] = new
             done.append(f"{verb} {name}")
     for path in writes:
         if not os.access(path if os.path.exists(path) else root, os.W_OK):
-            raise Refused(f"{os.path.basename(path)} cannot be written.")
+            raise RefusedError(f"{os.path.basename(path)} cannot be written.")
     return writes, done
 
 
@@ -90,7 +94,7 @@ def _with_block(old, name):
             gap = newline if old.endswith("\n") else newline * 2
         return old + gap + block + newline, "Added the commit rule to"
     if [mark[0] for mark in marks] != [START, END]:
-        raise Refused(
+        raise RefusedError(
             f"the buildmax markers in {name} are broken. It needs one `{START}` line, "
             f"then one `{END}` line. Repair or delete them, and run setup again."
         )
@@ -104,7 +108,7 @@ def _git(folder, *args):
 def main():
     try:
         done = set_up(os.getcwd())
-    except Refused as reason:
+    except RefusedError as reason:
         print(f"buildmax setup stopped, and nothing was changed: {reason}")
         return
     if done:

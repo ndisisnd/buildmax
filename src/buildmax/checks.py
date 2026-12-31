@@ -1,0 +1,253 @@
+"""Runs and logs one check before a commit. prek calls this file, as prek.toml says (see prek.py):
+
+    checks.py CHECK PART [FILE ...]
+
+It runs at the top of the project. PART is the folder of a part of the project, or ".".
+"""
+
+import hashlib
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from buildmax import results, scans, state
+
+# How each formatter checks files, and how it repairs them.
+FORMATTERS = {
+    "biome": (
+        "biome format --no-errors-on-unmatched --files-ignore-unknown=true {file}",
+        "npx biome format --write {file}",
+    ),
+    "prettier": ("prettier --check --ignore-unknown {file}", "npx prettier --write {file}"),
+    "black": ("uv run black --check {file}", "uv run black {file}"),
+    "ruff-format": (
+        "uv run ruff format --check --force-exclude {file}",
+        "uv run ruff format {file}",
+    ),
+    "rust": ("cargo fmt --check", "cargo fmt"),
+}
+# The program that runs the tools, and the file that lists the installed versions. Results of
+# other package managers are not reused, because a new version of a tool would go unseen.
+VERSIONS = {
+    "uv": ("uv", ".venv/pyvenv.cfg"),  # uv itself installs what uv.lock says before each run.
+    "npm": ("node", "node_modules/.package-lock.json"),
+    "pnpm": ("node", "node_modules/.pnpm/lock.yaml"),
+}
+ONE_BY_ONE = re.compile(r"(dirname|<) \{file\}")
+DAY = 24 * 3600
+
+
+class Commit:
+    """The commit that is being made: where it is, and the feature and ticket it belongs to."""
+
+    def __init__(self, root):
+        self.root = root
+        self.common_dir = next(state.common_dirs(root))
+        branch = _text(root, "symbolic-ref", "--short", "-q", "HEAD").strip() or "HEAD"
+        self.feature, self.ticket = state.owner(self.common_dir, branch)
+
+    def run(self, name, check, **inputs):
+        inputs = {"files": [], "settings": None, "tool_version": None, **inputs}
+        return results.run_check(
+            self.common_dir,
+            self.feature,
+            name,
+            check,
+            worktree=self.root,
+            ticket=self.ticket,
+            **inputs,
+        )
+
+    def content(self):
+        """Return what stands for all files: a hash of the staged ones, and the names of others."""
+        staged = hashlib.sha256(_text(self.root, "ls-files", "-s").encode()).hexdigest()
+        others = _text(self.root, "ls-files", "-o", "-m", "-z", "--exclude-standard")
+        return staged, others.split("\0")[:-1]
+
+
+def part_checks(part, folder):
+    """Return the command of each check that cook set up for this part of the project.
+
+    A command with {file} in it takes the changed files. The others check the whole part.
+    """
+    commands = part["commands"]
+    lint, one = commands.get("lint"), commands.get("lintFile")
+    # The same tool can do with the changed files, if it takes several at once.
+    same = one and lint and one.split()[0] == lint.split()[0] and not ONE_BY_ONE.search(one)
+    if same or not lint:
+        lint = one
+    found = {
+        "format": commands.get("format") or _formatter(part, folder, lint or "")[0],
+        "lint": lint,
+        "types": commands.get("typecheck"),
+        "security": commands.get("floorFile") or commands.get("floor"),
+    }
+    return {check: command for check, command in found.items() if command}
+
+
+def _formatter(part, folder, lint):
+    """Return how the part's formatter checks and repairs files."""
+    kept = part.get("pieces", {}).get("format", {}).get("option", "").split(":")[-1]
+    name = kept or part["stack"]
+    if part["stack"] == "web" and not kept:
+        with open(os.path.join(folder, "package.json"), encoding="utf-8") as file:
+            name = "prettier" if '"prettier"' in file.read() else None
+        if os.path.exists(os.path.join(folder, "biome.json")):
+            name = "biome"
+    elif name == "python" and "ruff check" in lint and "ruff format" not in lint:
+        name = "ruff-format"  # cook leaves this out where the project had settings of its own.
+    return FORMATTERS.get(name, (None, None))
+
+
+def check_tool(commit, check, root, files):
+    """Run a tool that cook set up for the part in the folder `root`."""
+    with open(os.path.join(commit.root, ".cook", "stack.lock.json"), encoding="utf-8") as file:
+        part = next(part for part in json.load(file)["parts"] if part["root"] == root)
+    folder = os.path.normpath(os.path.join(commit.root, root))
+    command = part_checks(part, folder)[check]
+    files = [os.path.relpath(os.path.join(commit.root, file), folder) for file in files]
+    where = "" if root == "." else f" in the folder {root}"
+    bins = [os.path.join(base, "node_modules", ".bin") for base in (folder, commit.root)]
+    manager = part.get("packageManager")
+
+    def run():
+        if part["stack"] == "web" and not any(map(os.path.isdir, bins)):
+            raise scans.NotRunError(
+                f"The tools are not installed here. Run `{manager} install`{where}."
+            )
+        env = {**os.environ, "PATH": os.pathsep.join([*bins, os.environ["PATH"]])}
+        groups = [[file] for file in files] if ONE_BY_ONE.search(command) else [files]
+        failed = False
+        for group in groups:
+            # The commands that cook records are shell text, and the file names in them are quoted.
+            text = _fill(command, group)
+            result = subprocess.run(text, shell=True, cwd=folder, env=env, check=False)  # noqa: S602
+            failed = failed or result.returncode != 0
+        return "failed" if failed else "passed", command
+
+    program, *installed = VERSIONS.get(manager, (None,))
+    staged, others = commit.content()
+    others += [os.path.join(base, name) for base in (folder, commit.root) for name in installed]
+    row = commit.run(
+        check if root == "." else f"{check} {root}",
+        run,
+        files=others,
+        settings=[command, files, staged],
+        tool_version=_version(program),
+        reusable=bool(program) and part["source"] == "cook",
+    )
+    if row["outcome"] == "failed":
+        repair = _formatter(part, folder, part["commands"].get("lint") or "")[1]
+        if check == "format" and repair:
+            print(f"Run `{_fill(repair, files)}`{where}, stage the files, and commit again.")
+        else:
+            print("Repair what is listed above, stage the files, and commit again.")
+    return row["outcome"] != "failed"
+
+
+def check_secrets(commit):
+    found = []
+
+    def run():
+        found.extend(scans.staged_secrets(commit.root))
+        places = [f"{rule} in {file}, line {line}" for rule, file, line, _ in found]
+        return "failed" if found else "passed", "; ".join(places)
+
+    staged, others = commit.content()
+    row = commit.run(
+        "secrets",
+        run,
+        files=others,
+        settings=[scans.SECRETS, staged, _text(commit.root, "rev-parse", "-q", "--verify", "HEAD")],
+        tool_version=_version("gitleaks"),
+    )
+    if found:
+        print(
+            f"There is a secret in this commit: {row['detail']}.\n"
+            "Take it out of the file and keep it outside the project, such as in a .env file that "
+            "git ignores. If anyone else could have seen it, replace it with a new one.\n"
+            "Only after the user has confirmed that it is a false alarm, add this to .gitleaksignore:"
+        )
+        for *_, fingerprint in found:
+            print(fingerprint)
+    return not found
+
+
+def check_packages(commit, files, before="HEAD"):
+    """Stop for a serious problem in a package that these lock files have and `before` has not."""
+    serious = []
+
+    def run():
+        found, others = scans.new_package_problems(commit.root, files, before)
+        serious.extend(found)
+        outcome = "failed" if serious else "warning" if others else "passed"
+        return outcome, "; ".join(serious + others)
+
+    commit.run(
+        "packages",
+        run,
+        files=files,
+        settings=_text(commit.root, "ls-tree", before, "--", *files),
+        tool_version=_version("osv-scanner"),
+        max_age=DAY,
+    )
+    if serious:
+        print("This commit adds a package with a serious security problem:", *serious, sep="\n- ")
+        print("Take a version without the problem, or another package, and commit again.")
+    return not serious
+
+
+def check_changelog(commit):
+    commit.run("changelog", lambda: ("failed" if commit.ticket else "passed", ""), reusable=False)
+    if commit.ticket:
+        print(
+            f"This is the branch of ticket {commit.ticket}, and it cannot change CHANGELOG.md. "
+            "buildmax writes one entry for the whole feature later.\n"
+            "Run `git restore --staged CHANGELOG.md`, and commit again."
+        )
+    return not commit.ticket
+
+
+def main(check, root, *files):
+    """Return the exit code: 0 lets the commit go on."""
+    try:
+        commit = Commit(os.getcwd())
+        if check == "secrets":
+            passed = check_secrets(commit)
+        elif check == "packages":
+            passed = check_packages(commit, files)
+        elif check == "changelog":
+            passed = check_changelog(commit)
+        else:
+            passed = check_tool(commit, check, root, files)
+    except Exception as error:  # noqa: BLE001 - a check that did not run has not passed.
+        print(f"This check could not run, so the commit was stopped. {error}")
+        return 1
+    return 0 if passed else 1
+
+
+def _fill(command, files):
+    return command.replace("{file}", " ".join(map(shlex.quote, files)))
+
+
+def _text(root, *args):
+    return scans.git(root, *args).stdout.decode(errors="surrogateescape")
+
+
+def _version(program):
+    """Return what changes when the program is updated, without the time it takes to ask it."""
+    path = shutil.which(program) if program else None
+    if not path:
+        return None
+    file = os.stat(path)
+    return [os.path.realpath(path), file.st_size, file.st_mtime_ns]
+
+
+if __name__ == "__main__":
+    sys.exit(main(*sys.argv[1:]))

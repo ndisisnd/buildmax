@@ -11,7 +11,9 @@ import re
 from datetime import datetime, timezone
 
 
-def add(common_dir, feature, action, outcome, detail="", ticket=None, seconds=None, **more):
+def add(  # noqa: PLR0913, PLR0917 - one input for each part of a row.
+    common_dir, feature, action, outcome, detail="", ticket=None, seconds=None, **more
+):
     """Log what was done (`action`), what happened (`detail`), the outcome and how long it took."""
     row = {
         "time": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
@@ -47,7 +49,7 @@ def rows(common_dir, feature):
     for line in lines:
         try:
             found.append(json.loads(line))
-        except ValueError:
+        except ValueError:  # noqa: PERF203 - one bad row must not hide the others.
             continue
     return found
 

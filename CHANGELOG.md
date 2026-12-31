@@ -4,6 +4,26 @@ All notable changes to this project will be documented here.
 
 ## 2026-12-31
 
+### [8] — Check every commit before it is made
+
+A commit now stops when it has badly formatted or broken code, a secret, a package with a serious security problem, or a change that the project does not allow. The checks look only at what changed, and one that passed is not repeated, so a clean commit takes about a second. This is phase 5 of the buildmax v0.1.0 plan.
+
+Spec: buildmax-v0.1.0 (.nxtup/in progress/buildmax-v0.1.0.md)
+
+- `src/buildmax/prek.py`: Added the step that writes `prek.toml`, copies the checks into the shared git folder and installs prek's git hook
+  - a project with its own commit checks or git hooks keeps them, and setup says so
+- `src/buildmax/checks.py`: Added the checks that prek calls, which log their outcome and reuse a pass
+- `src/buildmax/scans.py`: Added the search for secrets with Gitleaks, and the scan of new package problems with OSV-Scanner
+- `src/buildmax/state.py`: Added `owner`, which finds the feature and ticket of a branch
+- `src/buildmax/setup_repo.py`: Changed to add the commit checks after the tools
+- `src/buildmax/log.py`, `results.py`, `tools.py`: Changed to follow cook's Ruff rules, with no change in behaviour
+- `pyproject.toml`: Changed to cook's Ruff rules, without those that do not fit
+- `tests/test_checks.py`: Added the tests of the commit checks
+- `tests/stand_in.sh`, `tests/conftest.py`, `tests/test_setup.py`: Changed to share one stand-in program, which brings the test suite to about 3 seconds
+- `tests/test_build.py`, `tests/test_state.py`: Changed to follow the Ruff rules
+- Follow-up: the folder of a web ticket needs its packages installed before its first commit (phase 7)
+- Follow-up: a project gets newer checks only when setup runs again
+
 ### [7] — Give a project the right tools during setup
 
 `/buildmax:setup` now recognises the language of a project and adds the lint, format and test tools that fit, without replacing the ones that are already there. It also installs the programs for the commit checks and scans when they are missing. This is phase 4 of the buildmax v0.1.0 plan.

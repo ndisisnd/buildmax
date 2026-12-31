@@ -67,6 +67,15 @@ def create(common_dir, feature):
         _save(common_dir, state)
 
 
+def owner(common_dir, branch):
+    """Return the feature that a branch belongs to, and its ticket when it is a ticket's branch."""
+    for feature, saved in load(common_dir).items():
+        for ticket_id, ticket in saved["tickets"].items():
+            if ticket.get("branch") == branch:
+                return feature, ticket_id
+    return branch, None
+
+
 @contextmanager
 def change(common_dir, feature):
     """Yield one open feature to be modified, and save it when the block ends without an error."""

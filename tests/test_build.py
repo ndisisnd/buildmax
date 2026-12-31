@@ -52,7 +52,7 @@ def test_a_deleted_branch_is_reported_and_not_guessed(open_build):
     start(open_build, "T1", "one")
     open_build.git("branch", "-D", "one")
 
-    with pytest.raises(state.StateError, match="T1.*one"):
+    with pytest.raises(state.StateError, match=r"T1.*one"):
         build.resume(open_build.common_dir, "feature")
 
 

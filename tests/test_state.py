@@ -61,7 +61,7 @@ def test_a_feature_that_is_not_open_cannot_be_changed(repo):
 )
 def test_damaged_state_is_reported_and_kept(repo, text):
     path = write_raw(repo, text)
-    with pytest.raises(state.StateError, match="state.json"):
+    with pytest.raises(state.StateError, match=r"state\.json"):
         state.load(repo.common_dir)
     with pytest.raises(state.StateError), state.change(repo.common_dir, "feature"):
         pass

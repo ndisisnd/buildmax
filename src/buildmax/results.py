@@ -11,7 +11,7 @@ import time
 from buildmax import log
 
 
-def run_check(
+def run_check(  # noqa: PLR0913 - everything that can affect a result is an input.
     common_dir,
     feature,
     name,

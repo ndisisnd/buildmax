@@ -22,7 +22,7 @@ BIOME = """{
 SILENT = dict.fromkeys(("stdin", "stdout", "stderr"), subprocess.DEVNULL)
 
 
-class NotDone(Exception):
+class NotDoneError(Exception):
     """A part of the setup could not be done. The message is meant for the user."""
 
 
@@ -36,7 +36,7 @@ def add_tools(root):
         brew = subprocess.Popen(["brew", "install", *missing], **SILENT)
     try:
         done += _recommended(root)
-    except NotDone as reason:
+    except NotDoneError as reason:
         not_done.append(str(reason))
     if brew:
         brew.wait()
@@ -54,7 +54,7 @@ def add_tools(root):
 def _recommended(root):
     """Have cook add the tools for the project's language, and Biome where no formatter is."""
     if not os.path.isfile(COOK):
-        raise NotDone(
+        raise NotDoneError(
             "cook is not installed, so this project got no lint, format or test tools. "
             "Install the cook skill in ~/.claude/skills/cook, then run setup again."
         )
@@ -76,7 +76,7 @@ def _recommended(root):
     if problem:
         # cook would call the project set up from now on, and the next run would not try again.
         _cook(root, "remove", "--apply")
-        raise NotDone(
+        raise NotDoneError(
             f"the project's tools could not be installed, so none were added ({problem}). "
             "Check the internet connection, then run setup again."
         )
@@ -99,7 +99,7 @@ def _cook(root, *args):
         return json.loads(result.stdout)
     except ValueError:
         error = result.stderr.strip().split("\n")[-1]
-        raise NotDone(f"cook could not add the project's tools: {error}") from None
+        raise NotDoneError(f"cook could not add the project's tools: {error}") from None
 
 
 def _question(answer):
@@ -110,17 +110,17 @@ def _question(answer):
     # Indented lines are details, except where they name an option.
     text = " ".join(line.strip() for line in lines if line[0] != " " or "--" in line)
     if "which package manager" in text:
-        raise NotDone(
+        raise NotDoneError(
             f"{lines[0]} Keep exactly one lock file: run `npm install` (or pnpm, yarn or bun) "
             "if there is none, or delete the ones you do not use. Then run setup again."
         )
     if "Run again with" not in text:
-        raise NotDone(text)
+        raise NotDoneError(text)
     if "found no checks" in text or "found nothing to check" in text:
         return [
             "No tools chosen yet: cook found no code it knows. Run setup again once there is code"
         ]
-    raise NotDone(
+    raise NotDoneError(
         f"{text} Tell Claude which one you want, and let it run "
         f"`python3 {COOK} setup --apply --off {OFF}` with that answer."
     )
