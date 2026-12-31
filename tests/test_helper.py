@@ -1,0 +1,577 @@
+"""Builds tickets of a small Python project as helpers do, with the real git."""
+
+import io
+import os
+import re
+import shlex
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import pytest
+from conftest import SPEC, Programs
+
+from buildmax import build, decide, helper, log, run_tests, state
+from buildmax.state import StateError
+
+FILES = {
+    ".gitignore": "__pycache__\n.pytest_cache\n",
+    "pytest.ini": "[pytest]\npythonpath = .\n",
+    "pyproject.toml": 'name = "shop"\ndependencies = [\n    "httpx>=0.27",\n]\n',
+    ".cook/stack.lock.json": '{"parts": [{"root": ".", "stack": "python", "commands": '
+    '{"test": "uv run pytest", "lintFile": "lint {file}", "typecheck": "types"}}]}',
+}
+TESTS = """
+from csv_file import lines
+
+def test_csv_1_1_gives_every_payment():
+    assert lines(["a", "b"]) == "a\\nb"
+
+def test_csv_1_2_keeps_a_bar():
+    assert lines(["a|b"]) == "a|b"
+"""
+CODE = 'def lines(names):\n    return "\\n".join(names)\n'
+SMALL = SPEC.replace("Journey: critical", "Journey: not critical").replace("Critical", "Major")
+ALL = ("CSV-1.1", "CSV-1.2", "CSV-1.3")
+
+
+def planned(*criteria, after=()):
+    after = list(after)
+    return {"title": "A", "criteria": criteria, "after": after, "rule": "none", "why": "Small."}
+
+
+ONE = [planned(*ALL)]
+
+
+class Build:
+    def __init__(self, repo, programs, tickets):
+        self.repo, self.programs = repo, programs
+        self.where = (repo.common_dir, "feature")
+        build.start_build(*self.where, tickets)
+        build.next_steps(*self.where)
+
+    def ticket(self, id="T1"):
+        return state.load(self.repo.common_dir)["feature"]["tickets"][id]
+
+    def write(self, files, id="T1"):
+        folder = build.ticket_folder(self.repo.common_dir, self.ticket(id)["branch"])
+        for name, text in files.items():
+            with open(os.path.join(folder, name), "w") as file:
+                file.write(text)
+
+    def work(self, id="T1", *names):
+        return helper.Work(*self.where, id, names)
+
+    def red(self, id="T1", *names, why=""):
+        return helper.red(self.work(id, *names), why)
+
+    def finish(self, id="T1", *names, message="✨ feat: lines"):
+        return helper.finish(self.work(id, *names), message)
+
+    def rows(self, action):
+        return [row for row in log.rows(*self.where) if row["action"] == action]
+
+
+def run_quickly(suite, again=(), only=()):
+    """Stand in for `Suite.run`: run the tests here, because each start of pytest takes time."""
+    folder, found = Path(suite.folder), {}
+    paths = [folder / file for file in suite.files or () if file.startswith("test_")]
+    for path in paths if suite.files is not None else folder.glob("test_*.py"):
+        script = f"import sys; sys.path[0:0] = [{str(folder)!r}]\n{path.read_text()}"
+        before = set(sys.modules)
+        try:
+            space = {}
+            exec(script, space)  # noqa: S102
+            tests = {name: test for name, test in space.items() if name.startswith("test_")}
+        except (ImportError, SyntaxError) as error:
+            found[path.stem, "loading"] = f"E   {type(error).__name__}: {error}"
+            tests = {}
+        for name, test in tests.items():
+            try:
+                found[path.stem, name] = test()
+            except AssertionError:  # noqa: PERF203
+                found[path.stem, name] = "E   assert"
+        for name in set(sys.modules) - before:
+            del sys.modules[name]
+    return int(any(found.values())), found, ""
+
+
+@pytest.fixture
+def opened(repo, tmp_path, monkeypatch, request):
+    """Return a function that starts a build with these tickets."""
+    for name in ("GIT_AUTHOR", "GIT_COMMITTER"):
+        monkeypatch.setenv(f"{name}_NAME", "t")
+        monkeypatch.setenv(f"{name}_EMAIL", "t@example.com")
+    programs = Programs(tmp_path / "bin")
+    monkeypatch.setenv("PATH", f"{programs.bin}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.chdir(repo.folder)
+    monkeypatch.setattr(sys, "path", [*sys.path])
+    monkeypatch.setattr(sys, "dont_write_bytecode", True)
+    if "real_pytest" not in request.keywords:
+        monkeypatch.setattr(run_tests.Suite, "run", run_quickly)
+    programs.program("uv", f'shift; [ "$1" = ruff ] || exec "{sys.executable}" -m "$@"')
+    for name, text in FILES.items():
+        (repo.folder / name).parent.mkdir(exist_ok=True)
+        (repo.folder / name).write_text(text)
+    repo.git("add", ".")
+
+    def start(spec=SMALL, tickets=ONE):
+        repo.approved_spec(spec)
+        return Build(repo, programs, tickets)
+
+    return start
+
+
+# The brief
+
+
+def test_the_brief_holds_all_that_a_helper_needs(opened):
+    build = opened()
+    shown = helper.brief(build.work())
+    for text in (
+        "feature-T1",
+        "CSV-1.1 | Major | WHEN the user downloads a month THE app SHALL give every payment.",
+        "at its test level: CSV-1.1, CSV-1.2.",
+        "least code",
+        "to reuse",
+        "no layer with one user",
+        "`Package <name>: ",
+        "leaves unused",
+        "leave CHANGELOG.md",
+        "Its files: docs/specs/feature.md, first, pyproject.toml, pytest.ini\n",
+        "Write the code",
+        "Spec: CSV-1.1, CSV-1.2, CSV-1.3 (docs/specs/feature.md)",
+        *(f'helper.py" {action} T1 feature' for action in ("red", "test", "finish")),
+    ):
+        assert text in shown
+    build.repo.write_spec(SMALL.replace("every payment", "each payment"))
+    with pytest.raises(StateError, match="/buildmax:approve"):
+        helper.brief(build.work())
+
+
+def test_a_large_ticket_has_one_helper_for_the_tests_and_one_for_the_code(opened):
+    build_ = opened(SPEC)
+    with pytest.raises(StateError, match="No failing test"):
+        helper.take_over(build_.work())
+    first = helper.brief(build_.work())
+    assert "Write a test" in first
+    assert "Write the code." not in first
+    assert " finish " not in first
+
+    build_.write({"test_lines.py": TESTS})
+    build_.red()
+    again = helper.brief(build_.work())  # It still works on the tests, also when another reports.
+    assert "test level: CSV-1.1, CSV-1.2. Start" in again
+    assert "Write the code." not in again
+    build_.write({"test_lines.py": TESTS + "\n"})
+    build_.red()
+    with pytest.raises(StateError, match="Another helper writes the code"):
+        build_.finish()
+    assert " code T1 feature" in build.next_steps(*build_.where)
+    second = helper.take_over(build_.work())
+    assert "Write a test" not in second
+    assert "which another helper wrote: test_lines.py. Change one only" in second
+    assert " finish T1" in second
+
+
+# Tests fail first
+
+
+def test_new_tests_must_fail_before_the_code_exists(opened):
+    build = opened()
+    build.write({"test_lines.py": TESTS})
+    with pytest.raises(StateError, match=r"No failing test was seen yet for CSV-1\.1, CSV-1\.2"):
+        build.finish()
+    assert "test_lines" in build.red()  # The module that it needs is not there yet.
+    assert set(build.ticket()["red"]) == {"CSV-1.1", "CSV-1.2"}
+
+    build.write({"csv_file.py": CODE})
+    build.red()  # Seen failing before, so it may pass now.
+
+
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        ("def test_csv_1_1_x(): pass\ndef test_csv_1_2_y(): assert 0\n", "test_csv_1_1_x$"),
+        ("def test_other(): pass\ndef test_csv_1_2_y(): assert 0\n", "test_other$"),
+        ("def test_csv_1_1_x(:\n", "(?s)mistake in the test.*SyntaxError"),
+    ],
+)
+def test_a_test_that_passes_or_is_broken_is_refused_by_name(opened, text, reason):
+    build = opened()
+    build.write({"test_lines.py": text})
+    with pytest.raises(StateError, match=re.compile(reason, re.MULTILINE)):
+        build.red()
+    assert "red" not in build.ticket()
+
+
+def test_what_the_commit_checks_would_say_about_the_tests_is_shown_in_time(opened):
+    build = opened()
+    build.programs.program("lint", 'echo "$1 has bad style"; exit 1')
+    build.programs.program("types", "echo 'test_lines.py(2): no type'; echo 'b.py: old'; exit 1")
+    build.write({"test_lines.py": TESTS, "csv_file.txt": "x"})
+    shown = build.red()
+    assert "test_lines.py has bad style" in shown
+    assert "test_lines.py(2): no type" in shown
+    assert "b.py" not in shown
+
+
+def test_a_criterion_needs_a_test_with_its_own_id(opened):
+    build = opened()
+    build.write(
+        {"test_lines.py": "def test_csv_1_1_x(): assert 0\ndef test_csv_1_20(): assert 0\n"}
+    )
+    assert "with the ID in its name: CSV-1.2" in build.red()
+
+
+def test_vitest_names_the_missing_code_and_the_mistake_in_a_test():
+    missing = 'Error: Failed to resolve import "./csv" from "src/a.test.ts". Does the file exist?'
+    export = "SyntaxError: The requested module './a' does not provide an export named 'b'"
+    assert not helper.MISTAKE.search(missing)
+    assert not helper.MISTAKE.search(export)
+    assert helper.MISTAKE.search("Error: Transform failed with 1 error:\n[PARSE_ERROR] Unexpected")
+
+
+def test_a_ticket_of_only_wording_needs_no_test(opened):
+    build = opened(tickets=[planned("CSV-1.1"), planned("CSV-1.2", "CSV-1.3")])
+    with state.change(*build.where) as current:
+        current["tickets"]["T2"]["criteria"] = ["CSV-1.3"]
+    build.write({"label.txt": "Download"}, "T2")
+    assert "Write a test" not in helper.brief(build.work("T2"))
+    assert "CSV-1.3 are on the branch" in build.finish("T2")
+
+
+# Finishing
+
+
+@pytest.mark.real_pytest
+def test_a_finished_ticket_is_checked_committed_merged_and_counted(opened):
+    build = opened()
+    build.write({"test_lines.py": TESTS})
+    build.red()
+    build.write({"csv_file.py": CODE})
+    shown = build.finish(message="✨ feat: lines\n\nWords.")
+
+    assert "Code +2 -0, tests +8 -0" in shown
+    assert build.ticket()["status"] == "done"
+    assert (build.repo.folder / "csv_file.py").exists()
+    [row] = build.rows("merge ticket")
+    assert (row["ticket"], row["added"], row["tests_added"]) == ("T1", 2, 8)
+    message = subprocess.run(
+        ["git", "log", "-1", "--format=%B"], capture_output=True, text=True, check=True
+    )
+    assert message.stdout.strip() == "✨ feat: lines\n\nWords."
+    with pytest.raises(StateError, match="Stop"):
+        build.finish()
+
+
+@pytest.fixture
+def proven(opened):
+    """A small ticket with its tests and code, ready to finish."""
+    build = opened()
+    build.write({"test_lines.py": TESTS})
+    build.red()
+    build.write({"csv_file.py": CODE})
+    return build
+
+
+def test_the_files_of_the_user_are_never_overwritten(proven):
+    mine = proven.repo.folder / "csv_file.py"
+    mine.write_text("mine")
+    with pytest.raises(StateError, match=r"(?s)safe on the branch feature-T1.*csv_file\.py"):
+        proven.finish()
+    assert mine.read_text() == "mine"
+    assert proven.ticket()["status"] == "building"
+
+    mine.rename(mine.with_name("other"))
+    proven.finish(message="")  # All was committed already.
+    assert mine.read_text() == CODE
+    assert mine.with_name("other").read_text() == "mine"
+
+
+def test_a_feature_branch_that_nobody_uses_moves_too(proven):
+    proven.repo.git("switch", "-q", "-c", "elsewhere")
+    proven.finish()
+    proven.repo.git("switch", "-q", "feature")
+    assert (proven.repo.folder / "csv_file.py").exists()
+
+
+def test_commits_that_the_helper_made_itself_are_checked_too(proven):
+    hooks = proven.repo.folder / ".git/hooks"
+    proven.programs.program("pre-commit", "echo A...Passed; echo bad style; exit 1", folder=hooks)
+    folder = proven.work().folder
+    for command in (["add", "."], ["commit", "-q", "--no-verify", "-m", "mine"]):
+        subprocess.run(["git", *command], cwd=folder, check=True)
+    with pytest.raises(helper.FailedTryError, match=r"this:\nbad style$"):
+        proven.finish()
+    proven.programs.program("pre-commit", folder=hooks)
+    proven.finish()
+
+
+def test_a_new_package_needs_a_reason(proven):
+    text = FILES["pyproject.toml"].replace("0.27", "0.28").replace("]", '    "rich>=1",\n]')
+    proven.write({"pyproject.toml": text + "line-length = 100\n"})
+    with pytest.raises(StateError, match="without a reason: rich\\."):
+        proven.finish()
+    proven.finish(message="✨ feat: lines\n\nPackage rich: it draws the table.")
+
+
+def test_new_packages_of_a_web_project_are_found():
+    before = '{"dependencies": {"react": "1"}}'
+    after = '{"dependencies": {"react": "2"}, "devDependencies": {"@x/y": "1"}}'
+    found = [helper._packages("package.json", text) for text in (before, after)]
+    assert found[1] - found[0] == {"@x/y"}
+
+
+# Tests are protected
+
+
+@pytest.fixture
+def large(opened):
+    """A large ticket whose test helper is done, and whose code helper wrote the code."""
+    build = opened(SPEC)
+    build.write({"test_lines.py": TESTS})
+    build.red()
+    helper.take_over(build.work())
+    build.write({"csv_file.py": CODE})
+    return build
+
+
+LOOSE = "def test_csv_1_1(): pass\n"
+
+
+@pytest.mark.parametrize("step", ["red", "finish"])
+def test_the_code_helper_cannot_approve_its_own_change_to_a_test(large, step):
+    large.write({"test_lines.py": LOOSE})
+    with pytest.raises(StateError, match=r"test_lines\.py.*test helper"):
+        getattr(large, step)()
+    for again in (large.red, large.finish):  # Also not after it heard so.
+        with pytest.raises(StateError, match="test helper"):
+            again()
+    with pytest.raises(StateError, match="test helper"):
+        helper.take_over(large.work())
+
+
+def test_the_main_thread_starts_a_helper_that_judges_the_changed_tests(large):
+    large.write({"test_lines.py": LOOSE})
+    with pytest.raises(StateError, match="test helper"):
+        large.finish()
+    assert " brief T1 feature" in build.next_steps(*large.where)
+
+    shown = helper.brief(large.work())
+    assert "You decide about the tests" in shown
+    assert "\n-from csv_file import lines\n" in shown
+    assert "\n+def test_csv_1_1(): pass" in shown
+    large.write({"test_lines.py": TESTS + "\n"})
+    with pytest.raises(StateError, match="why"):
+        large.red()
+    large.red(why="The type check asked for a line.")
+    assert large.finish(message="").startswith("Finished")  # The code helper gave the message.
+    assert (
+        "Tests that changed after they failed:\n- T1: test_lines.py. The type check asked for a line."
+        in build.next_steps(*large.where)
+    )
+
+
+def test_the_turn_to_judge_ends_when_the_tests_are_recorded(large):
+    large.write({"test_lines.py": LOOSE})
+    with pytest.raises(StateError, match="test helper"):
+        large.red()
+    build.next_steps(*large.where)
+    large.write({"test_lines.py": TESTS})
+    large.red()  # It undid the change, so there is nothing to explain.
+    large.write({"test_lines.py": LOOSE})
+    with pytest.raises(StateError, match="test helper"):
+        large.red()
+
+
+def test_a_criterion_that_changed_brings_the_test_helper_back(large):
+    with state.change(*large.where) as current:
+        current["approved"]["CSV-1.2"] = "Minor | THE app SHALL drop it. | unit"
+    assert " brief T1 feature" in build.next_steps(*large.where)
+    assert "turn" not in large.ticket()
+
+
+def test_a_small_ticket_reports_that_its_tests_changed(proven):
+    proven.write({"test_lines.py": TESTS + "\n"})
+    proven.finish()
+    assert "failed:\n- T1: test_lines.py. The helper" in build.next_steps(*proven.where)
+
+
+# Several tickets
+
+
+def two(opened):
+    build = opened(tickets=[planned("CSV-1.1"), planned("CSV-1.2", "CSV-1.3")])
+    build.write({"test_a.py": "import a\ndef test_csv_1_1(): assert a.one == 1\n"}, "T1")
+    build.write({"test_b.py": "import b\ndef test_csv_1_2(): assert b.one == 1\n"}, "T2")
+    for id in ("T1", "T2"):
+        build.red(id)
+    return build
+
+
+def test_a_ticket_takes_in_the_others_and_is_tested_again_before_it_merges(opened):
+    build = two(opened)
+    build.write({"a.py": "one = 1\n"}, "T1")
+    build.write({"b.py": "one = 1\n"}, "T2")
+    build.finish("T1")
+    before = len(build.rows("tests"))
+    assert "Code +1 -0, tests +2 -0" in build.finish("T2")
+    assert len(build.rows("tests")) == before + 2
+    assert {"a.py", "b.py"} <= set(os.listdir(build.repo.folder))
+
+
+def test_two_tickets_that_finish_at_once_both_arrive(opened, monkeypatch):
+    build = two(opened)
+    build.write({"a.py": "one = 1\n"}, "T1")
+    build.write({"b.py": "one = 1\n"}, "T2")
+    monkeypatch.setattr(run_tests, "run_tests", lambda *_: (True, ""))
+    with ThreadPoolExecutor() as pool:
+        assert all(pool.map(build.finish, ("T1", "T2")))
+    assert {"a.py", "b.py"} <= set(os.listdir(build.repo.folder))
+
+
+def test_the_helper_of_the_later_ticket_resolves_a_conflict(opened):
+    build = two(opened)
+    build.write({"a.py": "one = 1\n", "both.txt": "from T1\n"}, "T1")
+    build.write({"b.py": "one = 1\n", "both.txt": "from T2\n"}, "T2")
+    build.finish("T1")
+    with pytest.raises(StateError, match=r"both\.txt"):
+        build.finish("T2")
+    assert (build.repo.folder / "both.txt").read_text() == "from T1\n"
+
+    build.write({"both.txt": "from T1 and T2\n"}, "T2")
+    build.finish("T2")
+    assert (build.repo.folder / "both.txt").read_text() == "from T1 and T2\n"
+    subjects = subprocess.run(
+        ["git", "log", "--first-parent", "-2", "--format=%B"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert subjects.stdout.split("\n\n") == [
+        "🔧 chore: take in the newest feature",
+        "✨ feat: lines",
+        "",
+    ]
+
+
+# Three tries
+
+
+def test_the_third_failed_try_stops_the_ticket_until_the_user_decides(proven, capsys, monkeypatch):
+    def finish():
+        monkeypatch.setattr(sys, "stdin", io.StringIO("✨ feat: lines"))
+        code = helper.main("finish", "T1", "feature")
+        return code, capsys.readouterr().out
+
+    proven.write({"csv_file.py": "def lines(names):\n    return 'wrong'\n"})
+    for number in (1, 2):
+        assert f"try {number} of 3" in finish()[1]
+    code, shown = finish()
+    assert code == 1
+    assert "the ticket is stopped" in shown
+    command = shlex.split(build.HELPER)
+    result = subprocess.run([*command, "brief", "T1", "feature"], check=False, capture_output=True)
+    assert (result.returncode, result.stderr) == (1, b"")
+    assert b"Stop, and report" in result.stdout
+    assert len(proven.rows("try to finish")) == 3
+    assert proven.rows("stop ticket")
+
+    shown = build.next_steps(*proven.where)
+    for text in ("csv_1_1", "/buildmax:retry T1", "change the spec", "/buildmax:cancel T1"):
+        assert text in shown
+    decide.main("retry", "T1 join them with a line break")
+    proven.write({"csv_file.py": CODE})
+    assert "Finished" in finish()[1]
+
+
+# Cancel
+
+
+@pytest.mark.parametrize("name", ["cancel", "retry"])
+def test_only_the_user_cancels_or_tries_again_and_the_command_needs_no_question(opened, name):
+    opened()
+    root = Path(helper.__file__).parents[2]
+    text = (root / f"skills/{name}/SKILL.md").read_text()
+    assert "\ndisable-model-invocation: true\n" in text
+    command = re.search(r"^!`(.+)`$", text, re.MULTILINE)[1]
+    rule = re.search(r"^allowed-tools: Bash\((.+) \*\)$", text, re.MULTILINE)[1]
+    assert command.startswith(rule)
+    command = command.replace("${CLAUDE_PLUGIN_ROOT}", str(root)).replace("$ARGUMENTS", "T1")
+    result = subprocess.run(shlex.split(command), capture_output=True, text=True, check=True)
+    assert "T1" in result.stdout
+
+
+def test_a_cancelled_ticket_keeps_its_work_and_the_others_go_on(opened, capsys):
+    tickets = [planned("CSV-1.1"), planned("CSV-1.2", "CSV-1.3", after=["T1"])]
+    build_ = opened(tickets=tickets)
+    build_.write({"half.py": "x = 1\n"})
+    decide.main("cancel", "ticket one")
+    assert "Nothing was cancelled" in capsys.readouterr().out
+    decide.main("cancel", "t1")
+
+    shown = capsys.readouterr().out
+    assert "T2 waited for it" in shown
+    assert "Not built: CSV-1.1." in shown
+    with pytest.raises(StateError, match="Stop"):
+        build_.finish()
+    assert "T1. A: stopped. You cancelled it." in build.next_steps(*build_.where)
+    decide.main("retry", "T1")
+    assert os.path.exists(os.path.join(build_.work().folder, "half.py"))
+
+
+def test_a_ticket_that_is_cancelled_while_it_finishes_is_not_merged(proven, monkeypatch):
+    def cancel(*_):
+        decide.cancel(*proven.where, "T1")
+        return True, ""
+
+    monkeypatch.setattr(run_tests, "run_tests", cancel)
+    with pytest.raises(StateError, match="You cancelled it"):
+        proven.finish()
+    assert not (proven.repo.folder / "csv_file.py").exists()
+
+
+def test_a_cancelled_build_blocks_nothing_and_starts_again_with_what_is_left(opened, capsys):
+    build_ = two(opened)
+    build_.write({"a.py": "one = 1\n"}, "T1")
+    build_.finish("T1")
+    folder = build_.work("T2").folder
+    decide.main("cancel", "")
+
+    assert "Not built: CSV-1.2, CSV-1.3." in capsys.readouterr().out
+    assert state.load(build_.repo.common_dir)["feature"]["step"] == "spec"
+    assert os.path.exists(os.path.join(folder, "test_b.py"))
+
+    again = Build(build_.repo, build_.programs, [planned("CSV-1.2", "CSV-1.3")])
+    assert set(again.work().criteria) == {"CSV-1.2", "CSV-1.3"}
+
+
+# Tickets off
+
+
+def test_the_criteria_may_be_listed_with_commas(opened, capsys):
+    opened(tickets=None)
+    helper.main("brief", "T1", "feature", "CSV-1.1,", "CSV-1.3")
+    assert " finish T1 feature CSV-1.1 CSV-1.3 <<" in capsys.readouterr().out
+
+
+def test_helpers_share_the_feature_branch_when_tickets_are_off(opened):
+    build_ = opened(tickets=None)
+    build_.write({"test_a.py": "import a\ndef test_csv_1_1(): assert a.one == 1\n"})
+    build_.red("T1", "CSV-1.1")
+    build_.write({"a.py": "one = 1\n"})
+    assert "Code +1 -0, tests +2 -0" in build_.finish("T1", "CSV-1.1")
+    assert build_.ticket()["status"] == "building"
+    assert "Not built yet: CSV-1.2, CSV-1.3" in build.next_steps(*build_.where)
+
+    with pytest.raises(StateError, match=r"No failing test .* CSV-1\.2"):
+        build_.finish("T1", "CSV-1.2", "CSV-1.3", message="")
+    build_.write({"test_b.py": "import b\ndef test_csv_1_2(): assert b.one == 1\n"})
+    build_.red("T1", "CSV-1.2", "CSV-1.3")
+    build_.write({"b.py": "one = 1\n"})
+    with pytest.raises(StateError, match="Give the commit message"):  # Not the one before.
+        build_.finish("T1", "CSV-1.2", "CSV-1.3", message="")
+    build_.finish("T1", "CSV-1.2", "CSV-1.3")
+    assert build_.ticket()["status"] == "done"

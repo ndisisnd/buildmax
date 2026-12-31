@@ -32,6 +32,7 @@ LINKED = {
     "vitest": (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".css"),
     "pytest": (".py",),
 }
+NEW = ("ls-files", "-z", "-o", "--exclude-standard")
 DOCS = re.compile(r"docs/|(.*/)?(README|CHANGELOG|LICENSE)(\.md)?$")
 IMPORT = re.compile(
     r"^[ \t]*(?:from[ \t]+([\w.]+)[ \t]+)?import[ \t]*(\([^)]*\)|(?:\\\n|[^\n])*)", re.MULTILINE
@@ -76,12 +77,10 @@ def run_tests(root, since=None):
             "This project has no recorded tools, so it is not known how its tests run. "
             "Type /buildmax:setup first, and commit what it adds."
         ) from None
-    others = ("ls-files", "-z", "-o", "--exclude-standard")
-    files = _files(root, *others, "-c")
+    files = _files(root, *NEW, "-c")
     changed = None
     if since:
-        changed = _files(root, "diff", "-z", "--name-only", "--no-renames", since)
-        changed = sorted(changed | _files(root, *others))
+        changed = changed_files(root, since)
         if not changed:
             return True, "Nothing changed that a test can depend on, so no test ran."
     roots = [part["root"] for part in parts]
@@ -98,6 +97,33 @@ def run_tests(root, since=None):
     passed = all(passed for passed, _ in ran)
     hints = [] if passed else _missing_files(commit, roots)
     return passed, "\n".join([*(shown for _, shown in ran if shown), *hints])
+
+
+def run_files(root, files):
+    """Run only the tests in these files, for projects where that is known. Others run them all.
+
+    Return the reason for each test that failed, and None for each that passed. A file that did
+    not load has its own name twice, or the name "loading".
+    """
+    found = {}
+    for part in checks.parts_of(root):
+        if part["commands"].get("test"):
+            suite = Suite(root, part)
+            folder = "" if part["root"] == "." else f"{part['root']}/"
+            suite.since = "these files"
+            suite.files = [file for file in files if file.startswith(folder)]
+            if suite.files:
+                code, tests, output = suite.run()
+                if not tests and (code or not suite.runner):
+                    tests = {(suite.command, "loading"): output if code else None}
+                found.update(tests)
+    return found
+
+
+def changed_files(root, since):
+    """Return what changed since a commit, committed or not, without the documentation."""
+    changed = _files(root, "diff", "-z", "--name-only", "--no-renames", since)
+    return sorted(changed | _files(root, *NEW))
 
 
 def _files(root, *args):
@@ -163,7 +189,7 @@ def importers(root, files, changed):
     files = [file for file in files if file.endswith(".py")]
     modules = {}  # The files by each name that they can have: src.app.db, app.db and db.
     for file in files:
-        names = _module(file).split(".")
+        names = module(file).split(".")
         for start in range(len(names)):
             modules.setdefault(".".join(names[start:]), set()).add(file)
     users = {}
@@ -185,7 +211,7 @@ def importers(root, files, changed):
     return found
 
 
-def _module(file):
+def module(file):
     return re.sub(r"(/__init__)?\.py$", "", file).replace("/", ".")
 
 
@@ -238,10 +264,10 @@ class Suite:
         code, tests, output = self.run()
         if code is None:
             minutes = round(TIMEOUT / 60)
-            return "failed", "", f"The tests did not finish in {minutes} minutes.\n{_short(output)}"
+            return "failed", "", f"The tests did not finish in {minutes} minutes.\n{short(output)}"
         failed = {test: reason for test, reason in tests.items() if reason}
         if code and not failed and (tests or self.runner != "pytest" or code != 5):
-            return "failed", "", f"The test run failed:\n{_short(output)}"
+            return "failed", "", f"The test run failed:\n{short(output)}"
         if not tests and self.runner:
             return "no tests", "", "No test depends on what changed." if self.since else "No tests."
         if not self.runner:
@@ -259,7 +285,7 @@ class Suite:
         detail = "; ".join([count, *(f"{kind}: {', '.join(kinds[kind])}" for kind in kinds)])
         lines = [f"{len(broken)} of {count} failed." if broken else f"{count} passed in the end."]
         for test in broken[:10]:
-            lines += ["", " > ".join(test), _short(failed[test])]
+            lines += ["", " > ".join(test), short(failed[test])]
         if broken[10:]:
             lines += ["", f"And {len(broken) - 10} more."]
         if flaky:
@@ -309,6 +335,10 @@ class Suite:
             args.append("--coverage.enabled=false")  # Its target is meant for all tests.
         if again:
             args += sorted({file for file, _ in again})
+        elif self.files:
+            args += [
+                os.path.relpath(os.path.join(self.root, file), self.folder) for file in self.files
+            ]
         elif self.since:
             args.append(f"--changed={self.since}")
         if only:
@@ -391,7 +421,7 @@ def _results(report):
     return results
 
 
-def _short(text):
+def short(text):
     lines = [line.rstrip()[:300] for line in text.strip().split("\n") if line.strip()]
     if len(lines) > 15:
         lines = [*lines[:5], "...", *lines[-10:]]

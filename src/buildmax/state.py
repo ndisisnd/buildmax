@@ -3,9 +3,19 @@
     {<feature branch>: {
         "step": "spec" | "build" | "ship",
         "approved": {<part of the spec>: <its text>},  # Only when the user approved the spec.
-        "tickets": {<id>: {"status": "todo" | "building" | "done", "branch": ..., "base": ...}}}}
+        "built": {<criterion>: <its text>},
+        "tickets": {<id>: {
+            "status": "todo" | "building" | "done",
+            "branch": ..., "base": ...,  # `base` is the commit where the ticket's own work begins.
+            "red": {<criterion>: <its text>},  # Its tests failed before the code existed.
+            "tests": {<file>: <git's hash of it>},  # The test files at that moment.
+            "turn": "code" | "disputed" | "judge",  # Of a large ticket, after its tests failed.
+            "changes": [<which tests changed after that, and why>],
+            "message": <the commit message>,
+            "tries": <failed ones>, "stopped": <why>}}}}
 
-Each open feature has its own entry. `base` is the commit where the ticket's own work begins.
+Each open feature has its own entry. An older copy of this code can read the file too (see prek.py),
+so a new key is fine, and a new step or status is not.
 """
 
 import fcntl

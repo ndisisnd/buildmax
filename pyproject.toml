@@ -15,6 +15,7 @@ build-backend = "uv_build"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-n auto"
+markers = ["real_pytest: starts pytest for the tests of the project that is built"]
 
 [tool.ruff]
 line-length = 100

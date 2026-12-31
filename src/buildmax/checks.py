@@ -105,6 +105,63 @@ def _formatter(part, folder, lint):
     return FORMATTERS.get(name, (None, None))
 
 
+def tidy(root, files):
+    """Let the project's formatter repair these files. What it cannot do, the commit checks name."""
+    for part, folder, mine in _by_part(root, files):
+        _quietly(_formatter(part, folder, part["commands"].get("lint") or "")[1], part, root, mine)
+
+
+def judge(root, files):
+    """Return what the lint and type checks say about these files, or nothing when all is well."""
+    found = []
+    for part, folder, mine in _by_part(root, files):
+        commands = part_checks(part, folder)
+        found.append(_quietly(commands.get("lint"), part, root, mine))
+        types = _quietly(commands.get("types"), part, root, mine).splitlines()
+        # The type check looks at the whole part, also where nothing changed.
+        found += [line for line in types if any(file in line for file in mine)]
+    return "\n".join(filter(None, found))
+
+
+def _by_part(root, files):
+    """Yield each part of the project with its folder, and the files that its tools know."""
+    kinds = {"web": (".ts", ".tsx", ".js", ".jsx", ".json", ".css"), "python": (".py",)}
+    for part in parts_of(root):
+        folder = os.path.normpath(os.path.join(root, part["root"]))
+        mine = [os.path.relpath(os.path.join(root, file), folder) for file in files]
+        mine = [file for file in mine if file.endswith(kinds.get(part["stack"], ()))]
+        mine = [file for file in mine if file[:3] != "../" and os.path.exists(f"{folder}/{file}")]
+        if mine:
+            yield part, folder, mine
+
+
+def _quietly(command, part, root, files):
+    """Run a tool on these files, and return what it says when it is not content."""
+    if not command:
+        return ""
+    result = subprocess.run(  # noqa: S602 - the commands that cook records are shell text.
+        _fill(command, files),
+        shell=True,
+        cwd=os.path.join(root, part["root"]),
+        env=environment(part, root),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        check=False,
+        text=True,
+    )
+    return result.stdout.strip() if result.returncode else ""
+
+
+def parts_of(root):
+    """Return the parts of the project that have commands, as cook recorded them."""
+    try:
+        with open(os.path.join(root, ".cook", "stack.lock.json"), encoding="utf-8") as file:
+            return [part for part in json.load(file)["parts"] if part.get("commands")]
+    except FileNotFoundError:
+        return []
+
+
 def environment(part, root):
     """Return the environment in which the tools that are installed for this part are found."""
     folders = (os.path.join(root, part["root"]), root)

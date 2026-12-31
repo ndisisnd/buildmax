@@ -4,6 +4,25 @@ All notable changes to this project will be documented here.
 
 ## 2027-01-01
 
+### [13] — Let helpers build the tickets
+
+`/buildmax:build` now builds an approved spec. Helpers write the tests first, show that they fail, write the code, and merge each finished ticket into the feature branch. A large ticket gets one helper for the tests and one for the code, which cannot approve a change to those tests. Three failed tries stop a ticket, and the user decides what happens next. The user can also cancel, or turn tickets off. This is phase 9 of the buildmax v0.1.0 plan.
+
+Spec: buildmax-v0.1.0 (.nxtup/in progress/buildmax-v0.1.0.md)
+
+- `src/buildmax/helper.py`: Added the steps of a helper: its brief, the check that new tests fail, and the finish, which tests, commits and merges
+- `src/buildmax/decide.py`, `skills/cancel/SKILL.md`, `skills/retry/SKILL.md`: Added the commands to cancel, and to try a stopped ticket again, which only the user can start
+- `src/buildmax/allow.py`: Added the permission for helpers to edit in the folder of their ticket, without hidden files such as `.env`
+  - it replaces `src/buildmax/allow_kermit.py`, which is removed
+- `agents/helper.md`, `skills/build/SKILL.md`: Added the instructions for the helpers and for the build
+- `src/buildmax/build.py`: Changed to start all tickets that can start, to say what comes next, and to build without tickets
+- `src/buildmax/checks.py`, `run_tests.py`: Added checks and test runs for given files
+- `src/buildmax/state.py`: Changed to describe what a ticket now stores
+- `hooks/hooks.json`, `pyproject.toml`: Changed to use the new permission file, and to mark tests that start pytest
+- `tests/test_helper.py`, `test_build.py`, `test_claude_code.py`: Added tests of these
+- Follow-up: a test that depends on another can be merged as unreliable, which the reviewer should catch (phase 10)
+- Follow-up: tickets built at the same time were tested, but not yet tried with a real model
+
 ### [12] — Check buildmax's own commits with prek
 
 Commits to buildmax itself now go through the same kind of checks that it gives other projects: secrets first, then lint, formatting, merge conflicts and very large files.

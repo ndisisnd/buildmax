@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from buildmax import state
+from buildmax import allow, state
 
 ROOT = Path(__file__).parents[1]
 
@@ -78,14 +78,16 @@ def test_a_hook_that_cannot_load_never_exits_with_success(building, tmp_path):
     assert result.returncode != 0
 
 
-def ask_to_read(path, cwd, root=ROOT):
-    """The hook's decision when Claude Code is about to ask permission to read `path`."""
+def allowed(tool, tool_input, cwd, root=ROOT, agent=None):
+    """Whether the hook answers for the user when Claude Code is about to ask for permission."""
     entry = json.loads((ROOT / "hooks/hooks.json").read_text())["hooks"]["PermissionRequest"][0]
     hook = entry["hooks"][0]
-    assert entry["matcher"] == "Read"
-    assert "onFailure" not in hook  # On this event, "block" would deny the read.
+    assert re.fullmatch(entry["matcher"], tool)
+    assert "onFailure" not in hook  # On this event, "block" would deny what is asked.
     args = [arg.replace("${CLAUDE_PLUGIN_ROOT}", str(root)) for arg in hook["args"]]
-    call = {"tool_name": "Read", "tool_input": {"file_path": str(path)}, "cwd": str(cwd)}
+    call = {"tool_name": tool, "tool_input": tool_input, "cwd": str(cwd)}
+    if agent:
+        call.update(agent_id="a1", agent_type=agent)
     result = subprocess.run(
         [hook["command"], *args],
         check=True,
@@ -95,8 +97,8 @@ def ask_to_read(path, cwd, root=ROOT):
         text=True,
     )
     if not result.stdout:
-        return None
-    return json.loads(result.stdout)["hookSpecificOutput"]["decision"]
+        return False
+    return json.loads(result.stdout)["hookSpecificOutput"]["decision"] == {"behavior": "allow"}
 
 
 @pytest.fixture
@@ -113,7 +115,8 @@ def plugin(tmp_path):
 
 def test_reading_a_kermit_file_is_approved(tmp_path):
     path = ROOT / "skills/kermit/refs/template-commit.md"
-    assert ask_to_read(path, tmp_path) == {"behavior": "allow"}
+    assert allowed("Read", {"file_path": str(path)}, tmp_path)
+    assert not allowed("Edit", {"file_path": str(path)}, tmp_path, agent="buildmax:helper")
 
 
 @pytest.mark.parametrize(
@@ -128,4 +131,86 @@ def test_reading_a_kermit_file_is_approved(tmp_path):
     ],
 )
 def test_reading_anything_else_is_left_to_the_normal_rules(plugin, tmp_path, path):
-    assert ask_to_read(tmp_path / path, tmp_path, root=plugin) is None
+    assert not allowed("Read", {"file_path": str(tmp_path / path)}, tmp_path, root=plugin)
+
+
+HELPER = "buildmax:helper"
+
+
+def asked(tool, path, cwd, agent=HELPER):
+    """The same decision, without the time that it takes to start the hook."""
+    call = {"tool_name": tool, "tool_input": {"file_path": str(path)}, "cwd": str(cwd)}
+    return allow.is_allowed({**call, "agent_id": agent and "a1", "agent_type": agent})
+
+
+@pytest.fixture
+def ticket(repo, tmp_path):
+    """The folder of a ticket that is being built, with links that lead out of it."""
+    state.create(repo.common_dir, "feature")
+    folder = repo.worktree(tmp_path / "repo-tickets/feature-T1", "feature-T1")
+    ticket = {"status": "building", "branch": "feature-T1", "base": "x", "after": []}
+    with state.change(repo.common_dir, "feature") as current:
+        current.update(step="build", tickets={"T1": ticket})
+    (folder / "out").symlink_to(repo.folder)
+    (folder / "plain.txt").symlink_to(folder / ".env")
+    return folder
+
+
+def test_a_helper_edits_in_the_folder_of_its_ticket_without_a_question(ticket, repo):
+    path = {"file_path": str(ticket / "src/new/a.py")}
+    assert allowed("Edit", path, repo.folder, agent=HELPER)
+    assert asked("Read", path["file_path"], repo.folder)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "repo-tickets/feature-T1/.git",
+        "repo-tickets/feature-T1/.claude/settings.json",
+        "repo-tickets/feature-T1/web/.env.local",
+        "repo-tickets/feature-T1/plain.txt",
+        "repo-tickets/feature-T1/out/app.py",
+        "repo-tickets/feature-T1/../feature-T2/app.py",
+        "repo-tickets/feature-T10/app.py",
+        "repo/app.py",
+        "repo/.git/config",
+    ],
+)
+def test_other_files_are_left_to_the_normal_rules(ticket, repo, tmp_path, path):
+    assert not asked("Write", tmp_path / path, repo.folder)
+
+
+def test_only_buildmax_helpers_and_only_during_the_ticket(ticket, repo):
+    path = ticket / "a.py"
+    assert asked("Edit", path, repo.folder)
+    assert not asked("Edit", path, repo.folder, agent=None)
+    assert not asked("Edit", path, repo.folder, agent="Explore")
+    with state.change(repo.common_dir, "feature") as current:
+        current["tickets"]["T1"]["stopped"] = "You cancelled it."
+    assert not asked("Edit", path, repo.folder)
+
+
+SCRIPTS = f'python3 -I -S "{ROOT}/src/buildmax'
+
+
+@pytest.mark.parametrize(
+    ("command", "main", "helper"),
+    [
+        (f'{SCRIPTS}/build.py" start feature', True, False),
+        (f'{SCRIPTS}/helper.py" brief T1 feature CSV-1.1, CSV-1.2', False, True),
+        (f"{SCRIPTS}/helper.py\" finish T1 a-b <<'EOF'\n✨ $(rm x) `y` EOF\n\nz\nEOF", False, True),
+        (f"{SCRIPTS}/helper.py\" finish T1 a <<'EOF'\nx\nEOF\nrm -rf x\nEOF", False, False),
+        (f"{SCRIPTS}/helper.py\" finish T1 a <<'EOF'\nx\nEOF\nrm -rf x", False, False),
+        (f'{SCRIPTS}/helper.py" test T1 a; rm x', False, False),
+        (f'{SCRIPTS}/helper.py" test T1 a\nrm x', False, False),
+        (f'{SCRIPTS}/helper.py" test $(rm x)', False, False),
+        (f'{SCRIPTS}/helper.py" test T1 a > x', False, False),
+        (f'{SCRIPTS}/decide.py" cancel', False, False),
+        (f'{SCRIPTS}/approve.py" feature', False, False),
+        ("git commit -m x", False, False),
+    ],
+)
+def test_only_buildmax_scripts_run_without_a_question(tmp_path, command, main, helper):
+    call = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(tmp_path)}
+    assert allow.is_allowed(call) is main
+    assert allow.is_allowed({**call, "agent_id": "a1", "agent_type": HELPER}) is helper

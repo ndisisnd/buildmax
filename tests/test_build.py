@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from conftest import SPEC, Programs
 
-from buildmax import approve, build, log, state
+from buildmax import approve, build, decide, log, state
 
 SCRIPT = Path(build.__file__)
 CALM = SPEC.replace("Journey: critical", "Journey: not critical")
@@ -36,8 +36,13 @@ def start(repo, ticket_id):
     return Path(build.start_ticket(repo.common_dir, "feature", ticket_id))
 
 
-def finish(repo, ticket_id):
-    build.finish_ticket(repo.common_dir, "feature", ticket_id)
+def next_steps(repo):
+    return build.next_steps(repo.common_dir, "feature")
+
+
+def finish(repo, ticket_id, names=None):
+    with state.change(repo.common_dir, "feature") as current:
+        build.finish_ticket(current, ticket_id, names)
 
 
 def git(folder, *args):
@@ -196,8 +201,11 @@ def test_the_command_splits_the_spec_and_shows_the_tickets_again(repo, tmp_path)
     assert "T1. Download: a month\n   Small: It's one screen.\n" in shown
     assert "   Criteria: CSV-1.2, CSV-1.3\n   Waits for: T1\n" in shown
     assert shown in run("check", "")
-    assert run("start", "T1").strip().endswith("feature-T1")
-    assert "no ticket T9" in run("start", "T9")
+    shown = run("start", "feature")
+    assert re.search(
+        r'T1\. .*helper.py" brief T1 feature\nT2\. Names: waits for T1', shown, re.DOTALL
+    )
+    assert "Not built yet: CSV-1.1, CSV-1.2, CSV-1.3" in shown
 
 
 # A branch and a folder for a ticket
@@ -218,8 +226,8 @@ def test_a_ticket_gets_a_branch_and_a_folder_outside_the_project(open_build):
 def test_a_ticket_waits_for_the_others_and_starts_from_their_work(repo):
     repo.approved_spec()
     split(repo, [TWO[0], {**TWO[1], "after": ["T1"]}])
-    with pytest.raises(state.StateError, match="T2 waits for T1"):
-        start(repo, "T2")
+    assert "T2. A: waits for T1." in next_steps(repo)
+    assert saved(repo)["T2"]["status"] == "todo"
 
     work_in(start(repo, "T1"))
     repo.git("merge", "-q", "feature-T1")
@@ -248,7 +256,7 @@ def test_a_start_that_was_interrupted_goes_on_from_the_newest_feature(open_build
     else:
         start(open_build, "T1")
         with state.change(open_build.common_dir, "feature") as current:
-            current["tickets"]["T1"] = {"status": "todo", "after": []}
+            current["tickets"]["T1"].update(status="todo", branch=None)
     open_build.commit("newer")
 
     assert (start(open_build, "T1") / "newer").exists()
@@ -256,28 +264,17 @@ def test_a_start_that_was_interrupted_goes_on_from_the_newest_feature(open_build
 
 
 def test_what_may_hold_work_is_never_replaced(open_build, tmp_path):
-    def refused(ticket_id, reason):
-        with pytest.raises(state.StateError, match=reason):
-            start(open_build, ticket_id)
-        assert saved(open_build)[ticket_id]["status"] == "todo"
-        assert log.rows(open_build.common_dir, "feature")[-1]["outcome"] == "failed"
-
     work_in(open_build.worktree(tmp_path / "mine", "feature-T1"))
-    refused("T1", "feature-T1 .*work")
+    tickets = tmp_path / "repo-tickets"
+    (tickets / "feature-T1-2").mkdir(parents=True)
+    dirty = open_build.worktree(tickets / "feature-T1-3", "feature-T1-3")
+    (dirty / "notes").write_text("mine")
+    unfinished = open_build.worktree(tickets / "feature-T1-4", "feature-T1-4")
+    open_build.git("worktree", "lock", "--reason", "initializing", str(unfinished))
+
+    assert start(open_build, "T1") == tickets / "feature-T1-5"
     assert (tmp_path / "mine/work").exists()
-
-    folder = tmp_path / "repo-tickets/feature-T2"
-    folder.mkdir(parents=True)
-    (folder / "notes").write_text("mine")
-    refused("T2", "feature-T2")
-    assert os.listdir(folder) == ["notes"]
-
-
-def test_a_folder_that_git_did_not_finish_is_not_used(open_build, tmp_path):
-    folder = open_build.worktree(tmp_path / "repo-tickets/feature-T1", "feature-T1")
-    open_build.git("worktree", "lock", "--reason", "initializing", str(folder))
-    with pytest.raises(state.StateError, match="feature-T1"):
-        start(open_build, "T1")
+    assert (dirty / "notes").exists()
 
 
 # The packages in the folder of a ticket
@@ -321,7 +318,7 @@ def test_each_part_gets_the_packages_of_its_lock_file_once(web):
     assert pnpm_folder == str(folder / "web")
     assert web.calls("uv") == ["sync --locked", str(folder / "api")]
     rows = log.rows(web.repo.common_dir, "feature")
-    assert [row["action"] for row in rows[-5:-2]] == ["install packages"] * 3
+    assert [row["action"] for row in rows[-4:-1]] == ["install packages"] * 3
 
 
 def test_a_failed_install_is_explained_and_the_next_try_works(web):
@@ -367,12 +364,65 @@ def test_a_deleted_branch_is_reported_and_can_start_again(open_build):
     open_build.git("worktree", "remove", str(folder))
     open_build.git("branch", "-D", "feature-T1")
 
-    with pytest.raises(state.StateError, match=r"T1.*feature-T1"):
-        build.resume(open_build.common_dir, "feature")
-    assert start(open_build, "T1") == folder
+    assert re.search(
+        "T1.*stopped.*feature-T1 is gone.*/buildmax:retry T1", next_steps(open_build), re.DOTALL
+    )
+    decide.retry(open_build.common_dir, "feature", "T1", "")
+    assert "T1. A: start a helper" in next_steps(open_build)
+    assert folder.exists()
 
 
-def test_a_finished_ticket_cannot_start_again(open_build):
-    finish(open_build, "T1")
-    with pytest.raises(state.StateError, match="T1 is already done"):
-        start(open_build, "T1")
+# What comes next
+
+
+def test_all_that_can_start_is_started_and_one_that_cannot_stops_no_other(web):
+    web.program("npm", 'case "$PWD" in *T2) echo no internet; exit 1;; esac')
+    shown = next_steps(web.repo)
+    assert "T1. A: start a helper" in shown
+    assert re.search("T2. A: could not start.*no internet", shown, re.DOTALL)
+    assert (saved(web.repo)["T1"]["status"], saved(web.repo)["T2"]["status"]) == (
+        "building",
+        "todo",
+    )
+
+    finish(web.repo, "T1")
+    web.program("npm")
+    shown = next_steps(web.repo)
+    assert "T1." not in shown
+    assert "Built: CSV-1.1\nNot built yet: CSV-1.2, CSV-1.3" in shown
+    finish(web.repo, "T2")
+    assert "Every ticket is finished" in next_steps(web.repo)
+
+
+# Tickets off
+
+
+@pytest.mark.parametrize("how", ["command", "project"])
+def test_only_the_user_turns_tickets_off(repo, how, monkeypatch, capsys):
+    repo.approved_spec()
+    monkeypatch.chdir(repo.folder)
+    build.main("check", "")
+    assert "Ready to split" in capsys.readouterr().out
+    if how == "project":
+        repo.git("config", "buildmax.tickets", "off")
+    build.main("check", "feature no tickets" if how == "command" else "")
+
+    [ticket] = saved(repo).values()
+    assert ticket["branch"] == "feature"
+    assert ticket["criteria"] == ["CSV-1.1", "CSV-1.2", "CSV-1.3"]
+    assert "one after the other" in next_steps(repo)
+    assert not (repo.folder.parent / "repo-tickets").exists()
+
+    repo.commit("work")
+    finish(repo, "T1", ["CSV-1.1"])
+    assert "Not built yet: CSV-1.2, CSV-1.3" in next_steps(repo)
+    finish(repo, "T1", ["CSV-1.2", "CSV-1.3"])
+    assert "Every ticket is finished" in next_steps(repo)
+
+
+def test_tickets_off_waits_for_the_users_own_files(repo):
+    repo.approved_spec()
+    (repo.folder / "notes").write_text("mine")
+    with pytest.raises(state.StateError, match="notes"):
+        split(repo, None)
+    assert state.load(repo.common_dir)["feature"]["step"] == "spec"

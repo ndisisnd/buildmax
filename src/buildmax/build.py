@@ -1,7 +1,8 @@
-"""The tickets of an open build: the split of the spec, a folder for each, and how to pick up again.
+"""The tickets of an open build: the split of the spec, a folder for each, and what comes next.
 
 The /buildmax:build skill runs this file. Ticket T1 of the feature `csv-export` is built on the
-branch `csv-export-T1`.
+branch `csv-export-T1`. With tickets off, one ticket stands for the whole feature, and its branch
+is the feature's own.
 """
 
 import json
@@ -9,6 +10,8 @@ import os
 import re
 import subprocess
 import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -16,6 +19,7 @@ from buildmax import log, results, spec, state
 from buildmax.scans import git
 from buildmax.state import StateError, change
 
+HELPER = f'python3 -I -S "{os.path.join(os.path.dirname(os.path.abspath(__file__)), "helper.py")}"'
 # What makes a ticket large besides a Critical criterion, as the split names it.
 RULES = {
     "data": "It migrates, moves or deletes stored data.",
@@ -33,13 +37,18 @@ INSTALLS = {
 
 
 def start_build(common_dir, feature, split):
-    """Record the tickets that the approved spec was split into."""
+    """Record the tickets that the approved spec was split into, or without a split, one for all."""
     with change(common_dir, feature) as current:
         if current["step"] != "spec":
             raise StateError(f"A build starts from the spec step, not from {current['step']}.")
         parts = check_spec(common_dir, feature).parts
+        left = to_build(current, parts)
         try:
-            tickets, problems = _tickets(parts, split)
+            tickets, problems = (
+                _tickets(left, parts["objective"], split)
+                if split is not None
+                else ({"T1": _whole(common_dir, feature, left)}, [])
+            )
         except (KeyError, TypeError, AttributeError) as error:
             raise StateError(f"The split is not in the format of the example: {error!r}") from None
         if problems:
@@ -47,6 +56,39 @@ def start_build(common_dir, feature, split):
         current["step"] = "build"
         current["tickets"] = tickets
     log.add(common_dir, feature, "split spec", "passed", show(tickets))
+
+
+def to_build(current, parts):
+    """Return the text of each criterion that is not built yet, or that changed since."""
+    built = current.get("built", {})
+    return {
+        name: part
+        for name, part in parts.items()
+        if "." in name and not part.startswith("Retired |") and built.get(name) != part
+    }
+
+
+def _whole(common_dir, feature, left):
+    """Return the one ticket of a build with tickets off. Its folder is the project itself."""
+    folder = ticket_folder(common_dir, feature)
+    others = git(folder, "status", "--porcelain").stdout.decode().splitlines()
+    if others:
+        names = ", ".join(line[3:] for line in others)
+        raise StateError(
+            "With tickets off, the helpers work in this folder, and commit all that is in it. "
+            f"Commit these files or move them away first: {names}"
+        )
+    return {
+        "status": "building",
+        "title": "The whole feature",
+        "criteria": list(left),
+        "after": [],
+        "size": "small",
+        "reason": "Tickets are off.",
+        "branch": feature,
+        "base": _git(folder, "rev-parse", "HEAD").stdout.strip(),
+        "started": time.time(),
+    }
 
 
 def check_spec(common_dir, feature):
@@ -68,11 +110,10 @@ def check_spec(common_dir, feature):
     return found
 
 
-def _tickets(parts, split):
+def _tickets(parts, objective, split):
     """Return the tickets by ID, and the problems of the split."""
-    criteria = {name: part.split(" | ")[0] for name, part in parts.items() if "." in name}
-    criteria = {name: severity for name, severity in criteria.items() if severity != "Retired"}
-    core = re.search(r"Journey: ?critical", parts["objective"])
+    criteria = {name: part.split(" | ")[0] for name, part in parts.items()}
+    core = re.search(r"Journey: ?critical", objective)
     tickets, problems, homes = {}, [], {name: [] for name in criteria}
     for number, ticket in enumerate(split, 1):
         id, own, rule, why = f"T{number}", ticket["criteria"], ticket["rule"], ticket["why"].strip()
@@ -82,7 +123,7 @@ def _tickets(parts, split):
             if name in homes:
                 homes[name].append(id)
             else:
-                problems.append(f"{id}: {name} is not a criterion of the spec.")
+                problems.append(f"{id}: {name} is not a criterion that is left to build.")
         # With only earlier tickets to wait for, there can be no circle.
         problems += [
             f"{id}: it cannot wait for {other}, which is not before it in the list. "
@@ -137,43 +178,104 @@ def show(tickets):
     return "\n".join(lines)
 
 
+def next_steps(common_dir, feature):
+    """Start every ticket that can start, and return what the main thread does next."""
+    waiting = resume(common_dir, feature)
+    current = state.load(common_dir)[feature]
+    tickets = current["tickets"]
+
+    def show_next(id):
+        ticket = tickets[id]
+        shown = f"{id}. {ticket['title']}: "
+        if ticket.get("stopped"):
+            return (
+                f"{shown}stopped. {ticket['stopped']}\n   The user can type `/buildmax:retry {id} "
+                f"<hint>`, change the spec first, or type `/buildmax:cancel {id}`."
+            )
+        waits = [other for other in ticket["after"] if tickets[other]["status"] != "done"]
+        if waits:
+            return f"{shown}waits for {', '.join(waits)}."
+        try:
+            start_ticket(common_dir, feature, id)
+        except StateError as reason:
+            return f"{shown}could not start. {reason}"
+        ready = ticket["size"] == "large" and not unproven(ticket, _of(ticket, left))
+        action = "code" if ready and ticket.get("turn") != "judge" else "brief"
+        prompt = f"Run this first, and do what it prints: {HELPER} {action} {id} {feature}"
+        if ticket.get("branch") != feature:
+            return f"{shown}start a helper with this prompt:\n   {prompt}"
+        return (
+            "Tickets are off. Read the spec, and split what is not built yet between as few helpers "
+            "as make sense. Start them one after the other, each with this prompt, and at its end "
+            f"only the IDs that it builds:\n   {prompt} {' '.join(left)}"
+        )
+
+    left = to_build(current, current["approved"])
+    with ThreadPoolExecutor() as pool:  # Most of the time goes into installing packages.
+        lines = list(pool.map(show_next, waiting))
+    built = [name for name in current["approved"] if "." in name and name not in left]
+    lines += [f"Built: {', '.join(built)}"] if built else []
+    changes = [f"- {id}: {text}" for id in tickets for text in tickets[id].get("changes", [])]
+    lines += ["Tests that changed after they failed:", *changes] if changes else []
+    lines += [f"Not built yet: {', '.join(left)}"] if left else []
+    if not waiting:
+        lines.append(
+            "Every ticket is finished. The review and the preview come in a later version."
+        )
+    return "\n".join(lines)
+
+
 def start_ticket(common_dir, feature, ticket_id):
     """Return the folder of a ticket, which has its branch and packages. Safe to run again."""
-    ticket = state.load(common_dir)[feature]["tickets"].get(ticket_id)
-    if not ticket:
-        raise StateError(f"The feature {feature} has no ticket {ticket_id}.")
-    if ticket["status"] == "done":
-        raise StateError(f"Ticket {ticket_id} is already done.")
-    where = (common_dir, feature, ticket_id)
-    return _logged(*where, "start ticket", _start, *where)
-
-
-def _start(common_dir, feature, ticket_id):
-    tickets = state.load(common_dir)[feature]["tickets"]
-    waits = [other for other in tickets[ticket_id]["after"] if tickets[other]["status"] != "done"]
-    if waits:
-        raise StateError(f"Ticket {ticket_id} waits for {', '.join(waits)}.")
-    branch = f"{feature}-{ticket_id}"
-    # Beside the project, where git, the linters and the tests of the project do not look.
-    folder = os.path.join(f"{os.path.dirname(common_dir)}-tickets", branch)
-    commits = _git(common_dir, "rev-list", f"{_ref(feature)}..{_ref(branch)}")
-    recorded = tickets[ticket_id]["status"] == "building" and commits.returncode == 0
-    if recorded and os.path.isdir(folder):
+    branch = state.load(common_dir)[feature]["tickets"][ticket_id].get("branch")
+    folder = branch and ticket_folder(common_dir, branch)
+    if folder and os.path.isdir(folder):
         return folder
-    if commits.stdout and not recorded:
-        raise StateError(
-            f"The branch {branch} exists already and holds work that is not part of this build. "
-            f"Rename it with `git branch -m {branch} <new name>`, then try again."
-        )
+    where = (common_dir, feature, ticket_id)
+    return logged(*where, "start ticket", _start, *where, branch)
+
+
+def ticket_folder(common_dir, branch):
+    """Return the folder of a ticket, or of the feature when that is its branch."""
+    known = spec.worktrees(common_dir).get(branch)
+    if known:
+        return known[0][len("worktree ") :]
+    # Beside the project, where git, the linters and the tests of the project do not look.
+    return os.path.join(f"{os.path.dirname(common_dir)}-tickets", branch)
+
+
+def _start(common_dir, feature, ticket_id, recorded):
+    branch = recorded
+    if not recorded:
+        # A branch or folder with this name can hold work, such as that of a cancelled build.
+        branch, number = f"{feature}-{ticket_id}", 1
+        while not _is_free(common_dir, feature, branch):
+            number += 1
+            branch = f"{feature}-{ticket_id}-{number}"
+    folder = ticket_folder(common_dir, branch)
     _add_folder(common_dir, feature, branch, folder, recorded)
-    for part in _installs(folder):
-        _logged(common_dir, feature, ticket_id, "install packages", _install, *part)
+    for part in installs(folder):
+        logged(common_dir, feature, ticket_id, "install packages", install, *part)
     # Recorded last, so that a start that failed or was interrupted begins again.
     if not recorded:
         with change(common_dir, feature) as current:
             base = _git(common_dir, "rev-parse", _ref(branch)).stdout.strip()
-            current["tickets"][ticket_id].update(status="building", branch=branch, base=base)
+            current["tickets"][ticket_id].update(
+                status="building", branch=branch, base=base, started=time.time()
+            )
     return folder
+
+
+def _is_free(common_dir, feature, branch):
+    """Return whether nothing is on this branch or in its folder, except an interrupted start."""
+    if _git(common_dir, "rev-list", f"{_ref(feature)}..{_ref(branch)}").stdout:
+        return False
+    known = spec.worktrees(common_dir).get(branch, [])
+    folder = os.path.join(f"{os.path.dirname(common_dir)}-tickets", branch)
+    if not os.path.exists(folder):
+        return not known or known[0] == f"worktree {folder}"
+    clean = known[:1] == [f"worktree {folder}"] and "locked initializing" not in known
+    return clean and not git(folder, "status", "--porcelain").stdout
 
 
 def _add_folder(common_dir, feature, branch, folder, recorded):
@@ -182,20 +284,17 @@ def _add_folder(common_dir, feature, branch, folder, recorded):
     if known[0] == f"worktree {folder}" and not os.path.exists(folder):
         _git(common_dir, "worktree", "remove", folder)  # Git forgets the folder that is gone.
         known = [""]
-    if known[0] == f"worktree {folder}" and "locked initializing" not in known:
+    if known[0] == f"worktree {folder}":
         made = _git(folder, "merge", "-q", "--ff-only", _ref(feature))
     elif recorded:
         made = _git(common_dir, "worktree", "add", "-q", folder, branch)
     else:  # -B also takes a branch that is there, which has no commits of its own.
         made = _git(common_dir, "worktree", "add", "-q", "-B", branch, folder, _ref(feature))
     if made.returncode:
-        raise StateError(
-            f"The folder {folder} could not be made. Git says: {made.stderr.strip()}\n"
-            "If that folder exists already, look if it holds work, move it away, and try again."
-        )
+        raise StateError(f"The folder {folder} could not be made. Git says: {made.stderr.strip()}")
 
 
-def _installs(folder):
+def installs(folder):
     """Return the folder, lock file and command of each install that a ticket's folder needs."""
     try:
         with open(os.path.join(folder, ".cook", "stack.lock.json"), encoding="utf-8") as file:
@@ -216,7 +315,7 @@ def _installs(folder):
     return found.values()
 
 
-def _install(folder, lock, command):
+def install(folder, lock, command):
     try:
         result = subprocess.run(
             command.split(),
@@ -239,7 +338,7 @@ def _install(folder, lock, command):
     return command
 
 
-def _logged(common_dir, feature, ticket_id, action, run, *args):
+def logged(common_dir, feature, ticket_id, action, run, *args):
     """Run a step of a ticket, log it with its duration, and return what it returned."""
     row = results.run_check(
         common_dir,
@@ -256,38 +355,65 @@ def _logged(common_dir, feature, ticket_id, action, run, *args):
     return row["detail"]
 
 
-def finish_ticket(common_dir, feature, ticket_id):
-    with change(common_dir, feature) as current:
-        current["tickets"][ticket_id]["status"] = "done"
+def unproven(ticket, criteria):
+    """Return the criteria with a test level, of which no test was seen failing."""
+    red = ticket.get("red", {})
+    return [
+        name
+        for name, text in criteria.items()
+        if not text.endswith(" | none") and red.get(name) != text
+    ]
+
+
+def _of(ticket, left):
+    return {name: left[name] for name in ticket["criteria"] if name in left}
+
+
+def finish_ticket(current, ticket_id, names=None):
+    """Record which criteria are built. The ticket is done when they all are."""
+    ticket = current["tickets"][ticket_id]
+    ticket.pop("message", None)  # With tickets off, the next helper gives its own.
+    built = current.setdefault("built", {})
+    built.update({name: current["approved"][name] for name in names or ticket["criteria"]})
+    if not set(ticket["criteria"]) & set(to_build(current, current["approved"])):
+        ticket["status"] = "done"
 
 
 def resume(common_dir, feature):
     """Return the ids of the tickets that still need work, in order.
 
-    First marks the tickets as done whose branch was merged into the feature branch by hand.
+    First marks the tickets as done whose branch was merged into the feature branch by hand, and
+    gives each other large ticket its next turn.
     """
     with change(common_dir, feature) as current:
-        for ticket_id, ticket in current["tickets"].items():
-            if ticket["status"] == "building" and _is_merged(
-                common_dir, feature, ticket_id, ticket
-            ):
-                ticket["status"] = "done"
+        left = to_build(current, current["approved"])
+        for id, ticket in current["tickets"].items():
+            if ticket["status"] != "building" or ticket["branch"] == feature:
+                continue
+            tip = _git(common_dir, "rev-parse", "--verify", _ref(ticket["branch"])).stdout.strip()
+            if not tip:
+                ticket["stopped"] = (
+                    f"Its branch {ticket['branch']} is gone, so it is not known if its work was "
+                    "merged. Try again builds it anew."
+                )
+            elif tip != ticket["base"] and is_ancestor(common_dir, tip, _ref(feature)):
+                finish_ticket(current, id)
+            elif ticket.get("turn") == "disputed":  # The next helper judges the changed tests.
+                ticket["turn"] = "judge"
+            elif unproven(ticket, _of(ticket, left)):  # Also when the spec changed since.
+                ticket.pop("turn", None)
         return [id for id, ticket in current["tickets"].items() if ticket["status"] != "done"]
 
 
-def _is_merged(common_dir, feature, ticket_id, ticket):
-    tip = _git(common_dir, "rev-parse", "--verify", _ref(ticket["branch"]))
-    if tip.returncode:
-        raise StateError(
-            f"Ticket {ticket_id} cannot be resumed: its branch {ticket['branch']} is gone, so "
-            "it is not known if its work was merged. Finish the ticket, or start it again."
-        )
-    if tip.stdout.strip() == ticket["base"]:
-        return False  # No commits of its own yet, although it is part of the feature branch.
-    merged = _git(common_dir, "merge-base", "--is-ancestor", tip.stdout.strip(), _ref(feature))
-    if merged.returncode > 1:
-        raise StateError(f"The feature branch {feature} cannot be read: {merged.stderr.strip()}")
-    return merged.returncode == 0
+def is_ancestor(folder, commit, other):
+    found = _git(folder, "merge-base", "--is-ancestor", commit, other)
+    if found.returncode > 1:
+        raise StateError(f"Git could not compare {commit} and {other}: {found.stderr.strip()}")
+    return found.returncode == 0
+
+
+def branch_exists(common_dir, branch):
+    return not _git(common_dir, "rev-parse", "--verify", _ref(branch)).returncode
 
 
 def _ref(branch):
@@ -315,20 +441,23 @@ def _read(text):
     return tickets
 
 
-def main(action, *args):
-    """Run `check [FEATURE]`, `split [FEATURE]` with tickets on stdin, or `start TICKET [FEATURE]`."""
-    ticket_id = args[0] if action == "start" else None
-    name = "".join(args[1:] if ticket_id else args).strip()
+def main(action, name=""):
+    """Run `check [FEATURE] [no tickets]`, `split [FEATURE]` with tickets on stdin, or `start`."""
     common_dir, branch = spec.place(os.getcwd())
-    feature = state.find(common_dir, branch, name)
-    if ticket_id:
-        print(start_ticket(common_dir, feature, ticket_id))
+    name, off = re.subn(r"\bno tickets\b", "", name)
+    feature = state.find(common_dir, branch, name.strip())
+    if action == "start":
+        print(next_steps(common_dir, feature))
         return
-    if action == "split":
-        start_build(common_dir, feature, _read(sys.stdin.read()))
+    off = off or _git(common_dir, "config", "--bool", "buildmax.tickets").stdout == "false\n"
     current = state.load(common_dir)[feature]
+    if action == "split" or (off and current["step"] == "spec"):
+        start_build(common_dir, feature, None if off else _read(sys.stdin.read()))
+        current = state.load(common_dir)[feature]
     if current["step"] == "spec":
-        print(f"Ready to split: {check_spec(common_dir, feature).path}")
+        found = check_spec(common_dir, feature)
+        left = to_build(current, found.parts)
+        print(f"Ready to split: {found.path}\nLeft to build: {', '.join(left)}")
     else:
         print(f"The tickets of {feature}:\n\n{show(current['tickets'])}")
 
