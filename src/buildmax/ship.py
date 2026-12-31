@@ -1,5 +1,6 @@
 """What comes after the user accepted the preview: the newest main branch, the last checks, the
-changelog entry and the pull request. A problem goes back to the build, or waits for the user."""
+changelog entry and the pull request. A problem goes back to the build, or waits for the user. What
+comes after that is in release.py."""
 
 import os
 import re
@@ -16,6 +17,8 @@ from buildmax import (
     hosts,
     journeys,
     log,
+    migrations,
+    release,
     run_tests,
     scans,
     spec,
@@ -33,14 +36,12 @@ from buildmax.state import StateError, change
 
 REPAIRS = 2  # For each kind of check. After that, the user decides.
 TIMEOUT = 120  # Seconds for the remote.
-END = """{shown}
 
-{lines}
-
-Tell the user in plain English: {link}what was checked, each warning, and what they let pass. Nothing is merged or live yet, because that comes in a later version of buildmax. Then stop."""
-
-# what: in short, by which the problem is known again. more: for the one who repairs it.
-Problem = namedtuple("Problem", "kind what more criteria repair keys", defaults=("", (), True, {}))
+# what: in short, by which the problem is known again. more: for the one who repairs it. how: what
+# the user can do, instead of the usual choices.
+Problem = namedtuple(
+    "Problem", "kind what more criteria repair keys how", defaults=("", (), True, {}, "")
+)
 # main: the commit of the main branch. name: what that branch is called.
 Place = namedtuple("Place", "common_dir feature folder current name main")
 
@@ -48,22 +49,16 @@ Place = namedtuple("Place", "common_dir feature folder current name main")
 def go_on(common_dir, feature, folder):
     """Do all that can be done now, and return what comes next. Safe to run again at any time."""
     current = state.load(common_dir)[feature]
-    remotes = ask_git(folder, "remote").stdout.split()
-    remote = "origin" if "origin" in remotes else next(iter(remotes), None)
-    if remote:
-        _remote(folder, "fetch", "-q", remote)
-    name, places = main_branches(folder, current)
-    if not places:
-        raise StateError("Which branch is the main one? There is no `main` or `master`.")
-    here = Place(common_dir, feature, folder, current, name, head_of(folder, places[0]))
-    done = f"{name} has all the work of {feature} already. Tell the user, and stop."
-    if is_ancestor(folder, "HEAD", here.main):
-        return done
+    remote, name, main = newest_main(folder, current)
+    here = Place(common_dir, feature, folder, current, name, main)
+    if is_ancestor(folder, "HEAD", here.main):  # Merged by hand, or before an interruption.
+        return release.begin(here)
     clash = _take_in(here)
     if clash:
-        return _stop(here, [clash])
+        return stop(here, [clash])
     if not ask_git(folder, "diff", "--name-only", here.main, "HEAD").stdout:
-        return done
+        return release.begin(here)
+    release.number(here)
     entry = current.get("entry")
     if entry and build.changed_code(common_dir, current, entry["commit"], "HEAD"):
         entry = None
@@ -71,13 +66,28 @@ def go_on(common_dir, feature, folder):
         changelog.write(here, entry["text"])
     problems, lines = _check(here)
     if problems:
-        return _stop(here, problems)
+        return stop(here, problems)
     if not entry:
         return changelog.ask(here)
-    return _open_pull(here, remote, entry["text"], lines)
+    let = list(_exceptions(here))
+    url = _open_pull(here, remote, entry["text"], lines, let) if remote else ""
+    lines += [f"Let pass by the user: {line}" for line in let]
+    return release.start(here, remote, url, lines)
 
 
-def _remote(folder, *command):
+def newest_main(folder, current):
+    """Fetch, and return the remote, and the name and commit of the main branch."""
+    remotes = ask_git(folder, "remote").stdout.split()
+    remote = "origin" if "origin" in remotes else next(iter(remotes), None)
+    if remote:
+        ask_remote(folder, "fetch", "-q", remote)
+    name, places = main_branches(folder, current)
+    if not places:
+        raise StateError("Which branch is the main one? There is no `main` or `master`.")
+    return remote, name, head_of(folder, places[0])
+
+
+def ask_remote(folder, *command):
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
     try:
         done = scans.call(["git", *command], folder, env, timeout=TIMEOUT)
@@ -133,28 +143,28 @@ def _check(here):
         except (scans.NotRunError, StateError) as reason:
             return [Problem(kind, str(reason), repair=False)], ""
 
-    lanes = (("INT", _tests), ("JRN", _journeys), ("SEC", _secrets), ("PKG", _packages))
+    lanes = (
+        *(("INT", _tests), ("JRN", _journeys), ("SEC", _secrets), ("PKG", _packages)),
+        ("MIG", migrations.check),
+    )
     with ThreadPoolExecutor() as pool:
         ran = list(pool.map(run, lanes))
-    passes = {found.get("what") for _, found in _let_pass(here)}
+    passes = {found.get("what") for _, found in let_pass(here)}
     problems = [each for found, _ in ran for each in found if each.what not in passes]
     return problems, [line for _, line in ran if line]
 
 
 def _tests(here, _):
-    """The acceptance tests, then every test that the feature can affect, on top of the newest main.
-
-    A test that the feature cannot affect ran on the main branch with the same files.
-    """
+    """The acceptance tests, then the full suite, on top of the newest main."""
     where = (here.common_dir, here.feature)
     wrong = criteria.check(*where, here.folder, here.current)
     if wrong:
         return [Problem("ACC", text, criteria=names) for _, text, names in wrong], ""
     before = len(log.rows(*where))
-    passed, shown = run_tests.run_tests(here.folder, here.main)
+    passed, shown = run_tests.run_tests(here.folder)
     if passed:
         shown = "they passed." if "passed before" in shown else shown  # Reused.
-        return [], f"All tests that this feature can affect, on the newest {here.name}: {shown}"
+        return [], f"All tests, on the newest {here.name}: {shown}"
     rows = [row for row in log.rows(*where)[before:] if row["action"].startswith("tests")]
     names = "; ".join(filter(None, (row["detail"] for row in rows))) or "the run did not end well"
     what = f"Tests fail together with the newest {here.name}: {names}."
@@ -238,7 +248,7 @@ def _packages(here, commit):
 # The problems
 
 
-def _stop(here, problems):
+def stop(here, problems):
     """Send what a helper can repair to the build, and ask the user about the rest."""
     asked = []
     with change(here.common_dir, here.feature) as current:
@@ -255,10 +265,11 @@ def _stop(here, problems):
             found["fix" if fix else "waits"] = True
             id = same[0] if same else f"{each.kind}-{number}.1"
             findings[id] = found
-            asked += [] if fix else [f"- {id}: {text}\n  {_choices(id, each)}"]
+            how = each.how.format(id=id) or _choices(id, each)
+            asked += [] if fix else [f"- {id}: {text}\n  {how}"]
     for text in asked:
         log.add(here.common_dir, here.feature, "ask the user", "failed", text)
-    lines = ["The pull request waits for the user. Tell them in plain English:", *asked]
+    lines = [f"{here.feature} waits for the user. Tell them in plain English:", *asked]
     if len(asked) == len(problems):
         return "\n".join([*lines, "Then stop."])
     return "\n".join([*(lines if asked else ()), build.next_steps(here.common_dir, here.feature)])
@@ -299,7 +310,7 @@ def allow_secret(common_dir, feature, id, reason):
     )
 
 
-def _let_pass(here):
+def let_pass(here):
     """Yield each finding that the user accepted, for the code as it is now."""
     for id, found in here.current["review"]["findings"].items():
         if build.is_let_pass(here.common_dir, here.feature, here.current, found):
@@ -309,33 +320,23 @@ def _let_pass(here):
 # The pull request
 
 
-def _open_pull(here, remote, text, lines):
-    """Push the branch, and open its pull request or bring that up to date."""
-    let = list(_exceptions(here))
-    report = [*lines, *(f"Let pass by the user: {line}" for line in let)]
+def _open_pull(here, remote, text, lines, let):
+    """Push the branch, and open its pull request or bring that up to date. Return its address.
 
-    def end(shown, link=""):
-        return END.format(shown=shown, lines="\n".join(f"- {line}" for line in report), link=link)
-
-    def github(*args):
-        command = ["gh", "pr", *args]
-        return hosts.run(command, here.folder, None, "brew install gh", "gh auth login").strip()
-
-    ready = (
-        f"All checks are done, and the branch {here.feature} is ready to merge into {here.name}."
-    )
-    if not remote:
-        return end(f"{ready} The project has no remote, so there is no pull request.")
+    Return nothing when the remote is not at GitHub.
+    """
+    if not is_github(here.folder, remote):
+        return ""
     known = ("list", "--head", here.feature, "--state", "open", "--json", "url", "--jq", ".[].url")
     try:
-        url = github(*known)
+        url = github(here.folder, *known)
     except hosts.HostError as reason:
         log.add(here.common_dir, here.feature, "open pull request", "failed", str(reason))
-        return end(
-            f"{ready} It has no pull request, and nothing was sent, because GitHub cannot be used: "
-            f"{reason} After that, `/buildmax:build` opens it."
-        )
-    _remote(here.folder, "push", "-q", remote, f"HEAD:refs/heads/{here.feature}")
+        raise StateError(
+            f"All checks are done, and {here.feature} is ready to merge into {here.name}. Nothing was "
+            f"sent, because GitHub cannot be used: {reason} After that, type `/buildmax:build`."
+        ) from None
+    ask_remote(here.folder, "push", "-q", remote, f"HEAD:refs/heads/{here.feature}")
     head, summary, bullets = changelog.parts(text)
     body = [summary, "## Acceptance", "\n".join(_acceptance(here))]
     body += ["## Checks", "\n".join(f"- {line}" for line in lines)]
@@ -347,20 +348,30 @@ def _open_pull(here, remote, text, lines):
         words = ("--title", head, "--body-file", file.name)
         try:
             if url:
-                github("edit", url, *words)
-            url = url or github("create", "--base", here.name, "--head", here.feature, *words)
+                github(here.folder, "edit", url, *words)
+            made = ("create", "--base", here.name, "--head", here.feature, *words)
+            url = url or github(here.folder, *made)
         except hosts.HostError as reason:
             raise StateError(
                 f"The branch is on GitHub without its pull request. {reason}"
             ) from None
     log.add(here.common_dir, here.feature, "open pull request", "passed", url)
-    return end(f"The pull request of {here.feature} into {here.name} is open: {url}", "the link, ")
+    return url
+
+
+def is_github(folder, remote):
+    return "github" in ask_git(folder, "config", f"remote.{remote}.url").stdout
+
+
+def github(folder, *args):
+    command = ["gh", "pr", *args]
+    return hosts.run(command, folder, None, "brew install gh", "gh auth login").strip()
 
 
 def _acceptance(here):
     """Yield the result of each criterion, and what the user said."""
     accepted = {
-        name: found["accepted"] for _, found in _let_pass(here) for name in found["criteria"]
+        name: found["accepted"] for _, found in let_pass(here) for name in found["criteria"]
     }
     for name, part in here.current["approved"].items():
         if "." in name and not part.startswith("Retired |"):
@@ -376,7 +387,7 @@ def _acceptance(here):
 
 def _exceptions(here):
     """Yield all that went past a check, with the user's reason."""
-    for id, found in _let_pass(here):
+    for id, found in let_pass(here):
         what = found.get("what") or found["text"].split(" | ")[1]
         yield f"{what.rstrip('.')}. Reason: {found['accepted']} ({id})"
     for id, ticket in here.current["tickets"].items():

@@ -1,14 +1,28 @@
+import hashlib
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
 
-from buildmax import accept, approve, branches, build, helper, log, review, run_tests, show, state
+from buildmax import (
+    accept,
+    approve,
+    branches,
+    build,
+    changelog,
+    helper,
+    log,
+    review,
+    run_tests,
+    show,
+    state,
+)
 
 SPEC = """\
 # Download as CSV
@@ -131,9 +145,11 @@ ONE = [planned(*ALL)]
 
 
 class Build:
-    def __init__(self, repo, programs, tickets):
+    def __init__(self, repo, programs, tickets, prepared=False):
         self.repo, self.programs = repo, programs
         self.where = (repo.common_dir, "feature")
+        if prepared:
+            return
         build.start_build(*self.where, tickets)
         build.next_steps(*self.where)
 
@@ -202,9 +218,10 @@ def opened(repo, tmp_path, monkeypatch, request):
         (repo.folder / name).write_text(text)
     repo.git("add", ".")
 
-    def start(spec=SMALL, tickets=ONE):
-        repo.approved_spec(spec)
-        return Build(repo, programs, tickets)
+    def start(spec=SMALL, tickets=ONE, prepared=False):
+        if not prepared:
+            repo.approved_spec(spec)
+        return Build(repo, programs, tickets, prepared)
 
     return start
 
@@ -271,8 +288,17 @@ class App:
         return json.loads(re.search(r"^\}\)\((.*)\);$", self.page(), re.MULTILINE)[1])
 
 
+@pytest.fixture(scope="session")
+def prepared(tmp_path_factory):
+    """The folder for each app that was made before, because a copy is much faster."""
+    base = tmp_path_factory.getbasetemp()
+    folder = (base.parent if "PYTEST_XDIST_WORKER" in os.environ else base) / "prepared"
+    folder.mkdir(exist_ok=True)
+    return folder
+
+
 @pytest.fixture
-def make(opened, repo, monkeypatch, tmp_path):
+def make(opened, repo, monkeypatch, tmp_path, prepared):
     """Return a function that makes an app that is built and reviewed, with stand-ins for its tools."""
     pages = []
     monkeypatch.setattr(show.webbrowser, "open", pages.append)
@@ -286,20 +312,36 @@ def make(opened, repo, monkeypatch, tmp_path):
     apps = []
 
     def make(spec=SMALL, tests=TESTS):
-        repo.git("branch", "main")
-        build = opened(spec, None)
+        files = [path for path in sorted(repo.folder.rglob("*")) if ".git" not in path.parts]
+        before = [
+            (path.relative_to(repo.folder), path.read_bytes()) for path in files if path.is_file()
+        ]
+        ready = prepared / hashlib.sha256(repr((spec, tests, before)).encode()).hexdigest()
+        copied = ready.exists()
+        if copied:
+            shutil.rmtree(repo.folder)
+            shutil.copytree(ready, repo.folder, symlinks=True)
+            os.chdir(repo.folder)
+        else:
+            repo.git("branch", "main")
+        build = opened(spec, None, prepared=copied)
         build.programs.program("gitleaks", "echo '[]'")
         build.programs.program("npm", VITE)
         build.programs.program("vite", SERVES)
         app = App(build, pages)
         apps.append(app)
-        app.commit(**{name.replace(".", "__"): text for name, text in tests.items()})
-        app.reviewed()
+        if not copied:
+            app.commit(**{name.replace(".", "__"): text for name, text in tests.items()})
+            app.reviewed()
+            shutil.copytree(repo.folder, tmp_path / "ready", symlinks=True)
+            with suppress(OSError):  # Another process was first.
+                (tmp_path / "ready").rename(ready)
         return app
 
     yield make
     for app in apps:
-        show.close(*app.where)
+        if app.where[1] in state.load(app.where[0]):
+            show.close(*app.where)
 
 
 @pytest.fixture
@@ -311,3 +353,99 @@ def app(make):
 def sound(make):
     """An app of which every test passes."""
     return make(tests={"test_a.py": TESTS["test_a.py"]})
+
+
+ENTRY = """\
+Download a month as a file
+
+A bookkeeper can now take all payments of a month to another program.
+
+- `test_a.py`: Added the tests
+"""
+
+
+class Shipped:
+    """An accepted app, with a second folder where the main branch moves on."""
+
+    def __init__(self, app, folder):
+        self.app, self.repo, self.where = app, app.repo, app.where
+        self.git, self.programs, self.next = app.repo.git, app.build.programs, app.next
+        self.main = folder
+
+    def accept(self):
+        """Note that the user accepted this commit, without the time that a real preview takes."""
+        at = self.git("rev-parse", "HEAD")
+        with state.change(*self.where) as current:
+            serious = [
+                id for id, each in current["approved"].items() if each[:5] in ("Criti", "Major")
+            ]
+            covers = {id: current["approved"][id] for id in serious}
+            current["preview"] = {
+                "commit": at,
+                "reached": at,
+                "affected": [],
+                "number": 1,
+                "outcome": "accepted",
+                "url": "",
+                "folder": "",
+                "process": None,
+                "covers": covers,
+                "tested": [],
+                "steps": [{"do": "x", "see": "y", "covers": "CSV-1.1", "mark": "passed"}],
+            }
+        return self
+
+    def on_main(self, **files):
+        if not self.main.exists():
+            self.git("worktree", "add", "-q", str(self.main), "main")
+        for name, text in files.items():
+            (self.main / name.replace("__", ".")).write_text(text)
+        self.git("-C", str(self.main), "add", ".")
+        self.git("-C", str(self.main), "commit", "-q", "--allow-empty", "-m", "main")
+
+    def entry(self, text=ENTRY):
+        changelog.take(*self.where, text)
+        return self.next()
+
+    def changelog(self):
+        return self.git("show", "HEAD:CHANGELOG.md")
+
+    def findings(self):
+        return self.app.saved()["review"]["findings"]
+
+    def outcomes(self, action):
+        return [row["outcome"] for row in self.app.build.rows(action)]
+
+
+@pytest.fixture
+def shipped(sound, tmp_path):
+    return Shipped(sound, tmp_path / "main").accept()
+
+
+MERGES = """made=$(git commit-tree "HEAD^{tree}" -p origin/main -p HEAD -m merge)
+git push -q origin $made:refs/heads/main"""
+
+
+@pytest.fixture
+def remote(shipped, tmp_path):
+    """The same with a remote that git takes for GitHub, and a stand-in for its tool."""
+    address = "https://github.com/me/shop.git"
+    shipped.git("init", "-q", "--bare", "-b", "main", str(tmp_path / "remote"))
+    shipped.git("config", f"url.{tmp_path / 'remote'}.insteadOf", address)
+    shipped.git("remote", "add", "origin", address)
+    shipped.git("push", "-q", "origin", "main")
+    says = {
+        "list": 'cat "$0.url" 2>/dev/null; true',
+        "create": 'cp "$last" "$0.body"; echo https://github.com/me/shop/pull/1 | tee "$0.url"',
+        "edit": 'cp "$last" "$0.body"',
+        "checks": 'cat "$0.checks" 2>/dev/null || { echo "no checks reported" >&2; exit 1; }',
+        "merge": MERGES,
+    }
+    shipped.gh = lambda **answers: shipped.programs.program(
+        "gh",
+        "for last; do :; done\ncase $2 in\n"
+        + "\n".join(f"{name}) {script} ;;" for name, script in {**says, **answers}.items())
+        + "\nesac",
+    )
+    shipped.gh()
+    return shipped

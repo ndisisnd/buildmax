@@ -14,8 +14,11 @@ build-backend = "uv_build"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-n auto"
-markers = ["real_pytest: starts pytest for the tests of the project that is built"]
+addopts = "-n auto --dist worksteal"
+markers = [
+    "real_pytest: starts pytest for the tests of the project that is built",
+    "all_checks: runs what test_release.py leaves out",
+]
 
 [tool.ruff]
 line-length = 100

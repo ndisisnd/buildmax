@@ -5,77 +5,20 @@ import re
 from datetime import date
 
 import pytest
-from conftest import SPEC, TESTS
+from conftest import SPEC, TESTS, Shipped
 
-from buildmax import build, changelog, decide, helper, log, state
+from buildmax import build, changelog, decide, helper, log, release, state
 from buildmax.state import StateError
 
-ENTRY = """\
-Download a month as a file
-
-A bookkeeper can now take all payments of a month to another program.
-
-- `test_a.py`: Added the tests
-"""
 TODAY = date.today().isoformat()  # noqa: DTZ011
 
 
-class Shipped:
-    """An accepted app, with a second folder where the main branch moves on."""
-
-    def __init__(self, app, folder):
-        self.app, self.repo, self.where = app, app.repo, app.where
-        self.git, self.programs, self.next = app.repo.git, app.build.programs, app.next
-        self.main = folder
-
-    def accept(self):
-        """Note that the user accepted this commit, without the time that a real preview takes."""
-        at = self.git("rev-parse", "HEAD")
-        with state.change(*self.where) as current:
-            serious = [
-                id for id, each in current["approved"].items() if each[:5] in ("Criti", "Major")
-            ]
-            covers = {id: current["approved"][id] for id in serious}
-            current["preview"] = {
-                "commit": at,
-                "reached": at,
-                "affected": [],
-                "number": 1,
-                "outcome": "accepted",
-                "url": "",
-                "folder": "",
-                "process": None,
-                "covers": covers,
-                "tested": [],
-                "steps": [{"do": "x", "see": "y", "covers": "CSV-1.1", "mark": "passed"}],
-            }
-        return self
-
-    def on_main(self, **files):
-        if not self.main.exists():
-            self.git("worktree", "add", "-q", str(self.main), "main")
-        for name, text in files.items():
-            (self.main / name.replace("__", ".")).write_text(text)
-        self.git("-C", str(self.main), "add", ".")
-        self.git("-C", str(self.main), "commit", "-q", "--allow-empty", "-m", "main")
-
-    def entry(self, text=ENTRY):
-        changelog.take(*self.where, text)
-        return self.next()
-
-    def changelog(self):
-        return self.git("show", "HEAD:CHANGELOG.md")
-
-    def findings(self):
-        return self.app.saved()["review"]["findings"]
-
-    def outcomes(self, action):
-        return [row["outcome"] for row in self.app.build.rows(action)]
-
-
-@pytest.fixture
-def shipped(sound, tmp_path):
-    return Shipped(sound, tmp_path / "main").accept()
+@pytest.fixture(autouse=True)
+def not_merged(monkeypatch):
+    """What comes after the last checks is in test_release.py."""
+    monkeypatch.setattr(
+        release, "start", lambda _, __, url, lines: "\n".join(["ready to merge", url, *lines])
+    )
 
 
 # From acceptance to the pull request
@@ -84,7 +27,7 @@ def shipped(sound, tmp_path):
 def test_accepting_leads_to_the_checks_one_entry_and_a_branch_that_is_ready(shipped):
     assert "changelog entry" in shipped.next()
     shown = shipped.entry()
-    assert "ready to merge into main" in shown
+    assert "ready to merge" in shown
     assert "Secrets: none" in shown
     assert f"## {TODAY}\n\n### [1] — Download a month as a file\n" in shipped.changelog()
     assert "Spec: CSV (docs/specs/feature.md)" in shipped.changelog()
@@ -133,7 +76,7 @@ def test_a_conflict_with_main_goes_to_a_helper_and_the_app_is_accepted_again(shi
 def test_work_that_main_has_already_needs_no_pull_request(shipped):
     shipped.on_main()
     shipped.git("-C", str(shipped.main), "merge", "-q", "feature")
-    assert "main has all the work of feature already" in shipped.next()
+    assert "feature is shipped" in shipped.next()
 
 
 def test_an_entry_that_was_written_and_not_committed_is_written_again(shipped):
@@ -304,20 +247,6 @@ def test_a_missing_browser_is_said_with_the_command_and_the_user_can_go_on(criti
 # The pull request
 
 
-@pytest.fixture
-def remote(shipped, tmp_path):
-    shipped.git("init", "-q", "--bare", "-b", "main", str(tmp_path / "remote"))
-    shipped.git("remote", "add", "origin", str(tmp_path / "remote"))
-    shipped.git("push", "-q", "origin", "main")
-    shipped.programs.program(
-        "gh",
-        '[ "$2" != list ] || cat "$0.url" 2>/dev/null\nfor last; do :; done\n'
-        '[ "$2" = list ] || cp "$last" "$0.body"\n'
-        '[ "$2" != create ] || echo https://github.com/me/shop/pull/1 | tee "$0.url"',
-    )
-    return shipped
-
-
 def test_the_pull_request_opens_with_what_was_accepted_and_is_kept_up_to_date(remote):
     assert "https://github.com/me/shop/pull/1" in remote.entry()
     body = (remote.programs.bin / "gh.body").read_text()
@@ -346,9 +275,8 @@ def test_the_pull_request_opens_with_what_was_accepted_and_is_kept_up_to_date(re
 )
 def test_without_github_the_branch_is_ready_and_nothing_is_sent(remote, script, reason):
     remote.programs.program("gh", script)
-    shown = remote.entry()
-    assert "ready to merge" in shown
-    assert reason in shown
+    with pytest.raises(StateError, match=f"ready to merge into main.*{reason}"):
+        remote.entry()
     assert "feature" not in remote.git("ls-remote", "origin")
 
 

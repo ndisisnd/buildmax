@@ -199,7 +199,7 @@ def take_results(common_dir, feature, commit, marks):
         show.close(common_dir, feature)
     shown = {
         "accepted": f"The user accepted {feature}, which is the go-ahead to ship it. Tell the user in "
-        f"one sentence that the last checks run now. Then {build.go_on(feature)}",
+        f"one sentence that the last checks run now, and that it goes live when they pass. Then {build.go_on(feature)}",
         "failed": f"Failed steps that go back to the build: {len(failed)}. Tell the user in one "
         f"sentence. Then {build.go_on(feature)}",
         None: f"The results are recorded, and nothing is accepted yet. Not checked: step "

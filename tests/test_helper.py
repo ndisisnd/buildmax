@@ -596,3 +596,27 @@ def test_a_commit_that_skipped_its_checks_is_checked_without_tickets_too(shared)
     shared.programs.program("prek")
     shared.finish(message=NAMED)
     assert "--from-ref" in shared.programs.calls("prek")[-1]
+
+
+# Helpers that stop without finishing
+
+
+def test_a_helper_that_cannot_do_it_stops_the_ticket_at_once(opened, capsys):
+    build_ = opened()
+    build_.write({"why": "x"})
+    assert "stuck T1 feature" in helper.brief(build_.work())
+    helper.stop(build_.work(), "The button does not exist.")
+    assert "The button does not exist." in build.next_steps(*build_.where)
+    assert "/buildmax:retry T1" in build.next_steps(*build_.where)
+
+
+def test_a_helper_that_ends_without_finishing_counts_as_a_try(opened, capsys):
+    build_ = opened()
+    for _ in range(3):
+        assert helper.main("brief", "T1", "feature") == 0
+    assert "Criteria" in capsys.readouterr().out
+    assert helper.main("brief", "T1", "feature") == 1
+    assert "ended without finishing" in capsys.readouterr().out
+    assert "3 tries failed" in build_.ticket()["stopped"]
+    decide.main("retry", "T1")
+    assert helper.main("brief", "T1", "feature") == 0

@@ -1,9 +1,10 @@
 """What a helper runs while it builds a ticket:
 
-    helper.py brief | code | test | red | finish TICKET FEATURE [CRITERION ...]
+    helper.py brief | code | test | red | finish | stuck TICKET FEATURE [CRITERION ...]
 
 `red` checks that the new tests fail before the code exists. `finish` reads a commit message from
-stdin, checks and commits the work, and merges it into the feature branch.
+stdin, checks and commits the work, and merges it into the feature branch. `stuck` stops the ticket,
+for the reason on stdin.
 
 A large ticket has a helper for the tests and one for the code, who begins with `code` instead of
 `brief`. From then on a change to those tests stops the merge, until a helper that the main thread
@@ -35,6 +36,27 @@ CONTENT = re.compile(r"\.(Passed|\(no files to check\)Skipped)$")
 
 class FailedTryError(StateError):
     """The work was judged and is not good enough yet, which counts as a try."""
+
+
+def begin(work, action):
+    """Count a helper that ended without finishing as a failed try. Return what to show when that stops
+    the ticket."""
+    begun, turn = work.ticket.get("begun", []), "code" if action == "code" else work.turn
+    own = [f"{name} {turn}" for name in work.criteria]
+    work.save(begun=sorted({*begun, *own}))
+    if set(own) & set(begun):
+        shown = _count_try(work, "The helper before this one ended without finishing.")
+        return shown if work.ticket.get("stopped") else ""
+    return ""
+
+
+def stop(work, why):
+    """Stop the ticket at once, because the helper says that it cannot be done."""
+    if not why.strip():
+        raise StateError("Say on stdin why it cannot be done.")
+    work.save(stopped=why.strip()[-1000:])
+    log.add(work.common_dir, work.feature, "stop ticket", "failed", why.strip(), work.id)
+    return "The ticket is stopped, and the user decides. Change nothing more, and report this."
 
 
 def take_over(work):
@@ -109,7 +131,7 @@ def red(work, why=""):
     if judges:
         if changed or work.ticket.get("late"):
             work.note_change(changed or files, why.strip())
-        work.save(turn="code", late=False)
+        work.save(turn="code", late=False, begun=[])
     lines = [f"- {names[test]}: {_reason(reason)}" for test, reason in failed.items()]
     if lines:
         lines.insert(
@@ -187,6 +209,7 @@ def finish(work, message):
     lines = count_lines(work)
     with change(work.common_dir, work.feature) as current:
         build.finish_ticket(current, work.id, work.criteria)
+        current["tickets"][work.id].pop("begun", None)
         commits = (work.since, work.ticket["commit"])
         build.note_affected(work.common_dir, current, commits, work.criteria)
     if changed:
@@ -320,21 +343,12 @@ def _commit(work, message, own=(".",)):
 
 
 def _merge(work):
-    """Move the feature branch to the ticket's last commit. Return False when it has other work.
-
-    Git itself refuses this when it would touch files that the user has not committed.
-    """
+    """Move the feature branch to the ticket's last commit. Return False when it has other work."""
     feature, ticket = (f"refs/heads/{name}" for name in (work.feature, work.ticket["branch"]))
     if not branches.is_ancestor(work.folder, feature, ticket):
         return False
     Work(work.common_dir, work.feature, work.id)  # It could be cancelled in the meantime.
-    place = spec.worktrees(work.common_dir).get(work.feature)
-    command = ["fetch", "-q", ".", f"{ticket}:{feature}"]
-    if place:
-        command = ["-C", place[0][len("worktree ") :], "merge", "-q", "--ff-only", ticket]
-    made = subprocess.run(
-        ["git", *command], cwd=work.folder, check=False, capture_output=True, text=True
-    )
+    made = branches.forward(work.common_dir, work.feature, ticket)
     if made.returncode and branches.is_ancestor(work.folder, feature, ticket):
         raise StateError(
             f"The work is safe on the branch {work.ticket['branch']}, but it could not be merged. "
@@ -404,10 +418,12 @@ def main(action, ticket_id, feature, *names):
     common_dir = spec.place(os.getcwd())[0]
     feature = state.find(common_dir, "", feature)
     work = Work(common_dir, feature, ticket_id, re.findall(r"[^\s,]+", " ".join(names)))
-    if action == "brief":
-        print(brief(work))
-    elif action == "code":
-        print(take_over(work))
+    if action in ("brief", "code"):
+        stopped = begin(work, action)
+        print(stopped or (take_over(work) if action == "code" else brief(work)))
+        return 1 if stopped else 0
+    if action == "stuck":
+        print(stop(work, sys.stdin.read()))
     elif action == "test":
         passed, shown = test(work)
         print(shown)

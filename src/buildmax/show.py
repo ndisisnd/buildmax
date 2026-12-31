@@ -33,11 +33,11 @@ class BrokenError(StateError):
 class Copy:
     """The copy, with the packages and .env files of the project."""
 
-    def __init__(self, project, commit, part, guide):
+    def __init__(self, project, commit, part, guide=None):
         self.env = checks.environment(part, project)  # First, because it can refuse.
-        self.name, self.part, self.guide = guide["feature"], part, guide
+        self.name, self.part, self.guide = (guide or {}).get("feature"), part, guide
         self.base = os.path.realpath(tempfile.mkdtemp(prefix=TEMP))
-        top = os.path.join(self.base, "app")
+        self.top = top = os.path.join(self.base, "app")
         self.folder = os.path.normpath(os.path.join(top, part["root"]))
         self.path, self.built = "/", False  # The path in the address under which the app lives.
         os.mkdir(top)
@@ -63,9 +63,15 @@ class Copy:
             raise BrokenError(f"The command `{shlex.join(command)}` fails. It says: {says}")
 
     def build(self):
-        if not self.built:
+        if self.built:
+            return
+        if self.guide or "build" in self.package().get("scripts", {}):
             self.run(self.part.get("packageManager") or "npm", "run", "build")
+        if self.guide:
             self.add_guide()
+
+    def package(self):
+        return json.loads(scans.read(self.folder, "package.json") or "{}")
 
     def add_guide(self):
         """Put the guide in each page that the build made.
@@ -141,9 +147,7 @@ def show(common_dir, feature, folder, preview):
 
 def _online(common_dir, folder, copy, said):
     """Return the address at the host that the project is connected to, or None without one."""
-    # Git ignores the link to Vercel, so only the main folder has it.
-    places = [os.path.join(top, copy.part["root"]) for top in (folder, os.path.dirname(common_dir))]
-    found = list(hosts.connected([*places, folder, os.path.dirname(common_dir)]))
+    found = hosts.connected(common_dir, folder, copy.part["root"])
     if not found:
         return None
     host, link = found[0]
@@ -192,22 +196,26 @@ def _serve(common_dir, feature, copy, port):
     raise StateError(f"The app did not start: {run_tests.short(scans.read('', output))}")
 
 
-def _install(copy, said):
-    """Install a tool in the throwaway folder, and open the guide as a page of its own."""
-    commands = [f"cd {shlex.quote(os.path.join(copy.base, 'try'))}"]
-    package = json.loads(scans.read(copy.folder, "package.json") or "{}")
-    ready = True
+def install(copy):
+    """Install a tool in the bin folder of its copy. Return whether it has a command to run."""
     if re.search(r"^\[project\.scripts\]", scans.read(copy.folder, "pyproject.toml"), re.MULTILINE):
         places = {"UV_TOOL_DIR": "tools", "UV_TOOL_BIN_DIR": "bin"}
         places = {name: os.path.join(copy.base, place) for name, place in places.items()}
         copy.run("uv", "tool", "install", copy.folder, **places)
-    elif package.get("bin"):
+    elif copy.package().get("bin"):
         copy.run("npm", "run", "build", "--if-present")
         copy.run("npm", "pack", "--pack-destination", copy.base)
         packed = next(name for name in os.listdir(copy.base) if name.endswith(".tgz"))
         copy.run("npm", "install", "-g", "--prefix", copy.base, os.path.join(copy.base, packed))
     else:
-        ready = False
+        return False
+    return True
+
+
+def _install(copy, said):
+    """Install a tool, and open the guide as a page of its own."""
+    commands = [f"cd {shlex.quote(os.path.join(copy.base, 'try'))}"]
+    package, ready = copy.package(), install(copy)
     if ready:
         commands.append(f'export PATH={shlex.quote(os.path.join(copy.base, "bin"))}:"$PATH"')
         said.append("The tool is installed in a throwaway folder on this computer.")

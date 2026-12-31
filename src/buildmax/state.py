@@ -15,7 +15,8 @@
             "message": <the commit message>,
             "gate": {"name", "names", "code"},  # The check that stopped it last, and what it saw.
             "passes": {<check>: {"code", "why"}},  # The user let this code past it.
-            "tries": <failed ones>, "stopped": <why>}},  # T1 builds, and R1 repairs findings.
+            "tries": <failed ones>, "stopped": <why>,
+            "begun": [<criterion and turn of each helper that did not finish yet>]}},  # T1 builds, and R1 repairs findings.
         "review": {
             "rounds": <finished ones>, "commit": <the one that the last round looked at>,
             "findings": {<id>: {
@@ -33,9 +34,15 @@
             "steps": [{"do", "see", "covers", "mark": "passed" | "failed" | None, "comment"}],
             "outcome": "accepted" | "failed" | None,  # What the user said.
             "affected": [<criteria that changed since>], "reached": <by this commit>},
-        "entry": {"text": <the changelog entry>, "commit": <what it describes>}}}
+        "entry": {"text": <the changelog entry>, "commit": <what it describes>},
+        "numbered": [<commits of buildmax that only gave a tool its next version number>],
+        "release": {  # From the merge on, which is the step "ship".
+            "lines": [<what was checked and let pass, for the end>],
+            "before": <what the host said before the merge, see hosts.py>,
+            "commit": <the merged main branch>, "address": <of the live app>, "tag": ...,
+            "restored": <whether the user brought the version before back>}}}
 
-Each open feature has its own entry. An older copy of this code can read the file too (see prek.py),
+Each open feature has its own entry, which goes when it is shipped. An older copy of this code can read the file too (see prek.py),
 so a new key is fine, and a new step or status is not.
 """
 
@@ -122,6 +129,14 @@ def find(common_dir, branch, name=""):
         f"Which feature do you mean? Open are: {', '.join(features)}. "
         "Give the same command again, with one of these names."
     )
+
+
+def close(common_dir, feature):
+    """Forget a feature that is shipped. Its log stays."""
+    with _lock(common_dir):
+        state = load(common_dir)
+        state.pop(feature, None)
+        _save(common_dir, state)
 
 
 @contextmanager

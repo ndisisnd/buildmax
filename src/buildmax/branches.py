@@ -192,6 +192,17 @@ def commit_all(folder, *how):
         )
 
 
+def forward(common_dir, branch, other):
+    """Move a branch ahead to another one that has all its work. Return what git says.
+
+    Git itself refuses this when it would lose a commit, or files that the user has not committed.
+    """
+    place = spec.worktrees(common_dir).get(branch)
+    if place:
+        return ask_git(place[0][len("worktree ") :], "merge", "-q", "--ff-only", other)
+    return ask_git(common_dir, "fetch", "-q", ".", f"{other}:{ref(branch)}")
+
+
 def branch_exists(common_dir, branch):
     return not ask_git(common_dir, "rev-parse", "--verify", ref(branch)).returncode
 
@@ -232,15 +243,18 @@ def changed_code(common_dir, current, commit, other):
             return {"all files"}
         return {name for name in found.stdout.splitlines() if not TEST_FILE.search(name)}
 
+    own_steps = current.get("numbered", ())  # buildmax itself gave the app its next version number.
     found = differ(commit, other)
     steps = ask_git(common_dir, "rev-list", "--first-parent", "--parents", f"{commit}..{other}")
     steps = [line.split() for line in steps.stdout.splitlines()]
-    if not found or not any(len(step) > 2 for step in steps):
+    if not found or not any(len(step) > 2 or step[0] in own_steps for step in steps):
         return sorted(found)
     if head_of(common_dir, commit) != steps[-1][1]:
         return sorted(found)  # The history was written anew.
     own, places = set(), main_branches(common_dir, current)[1]
     for step, before, *merged in steps:
+        if step in own_steps:
+            continue
         if merged and any(is_ancestor(common_dir, merged[0], place) for place in places):
             # What git makes of this merge by itself. Only the rest is somebody's work.
             made = ask_git(common_dir, "merge-tree", "--write-tree", before, merged[0])

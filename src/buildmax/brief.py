@@ -11,7 +11,10 @@ RULES = """Rules
 - Prefer what the language and the installed packages offer. A new package needs this line in the commit message: `Package <name>: <why nothing else does it>`.
 - Remove code that your change leaves unused.
 - Do not commit in another way, and leave CHANGELOG.md and the spec alone.
-- When the spec is wrong or misses something that you need, stop, and report what."""
+- When it cannot be done, or the spec is wrong or misses something that you need, do not try further. Say why, and end:
+   {command} stuck {where} <<'EOF'
+<why>
+EOF"""
 REPAIR = """These were found in the finished feature. Change only what these findings name, and give a test of the reviewer a place and a name that fit the project. Remove code that is not needed together with its tests."""
 REPORTED = """The user found this at the preview, where the tests had passed. So first write a test that fails for it, with the ID of its criterion in the name, and run it with `test`. Only looks and wording go without."""
 RED = "{command} red {where}"
@@ -103,7 +106,7 @@ def brief(work):
                 if finding.get("test")
             ),
             "",
-            RULES,
+            RULES.format(**words),
             "",
             "Steps",
             *(f"{number}. {step.format(**words)}" for number, step in enumerate(steps, 1)),

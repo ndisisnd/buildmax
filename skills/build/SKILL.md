@@ -1,6 +1,6 @@
 ---
 name: build
-description: Build a feature from its approved spec up to the pull request, or go on with a build. Use it when the user asks to build a feature that has a spec, to see its preview, or says that something is wrong in the preview.
+description: Build a feature from its approved spec until it is live, or go on with a build. Use it when the user asks to build a feature that has a spec, to see its preview, or says that something is wrong in the preview.
 argument-hint: "[feature, only when several are open] [with tickets | no tickets]"
 allowed-tools: Bash(python3 -I -S "${CLAUDE_PLUGIN_ROOT}/src/buildmax/build.py" *)
 ---

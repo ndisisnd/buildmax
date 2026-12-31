@@ -2,6 +2,7 @@
 
     decide.py cancel "[TICKET] [FEATURE]"
     decide.py retry "TICKET [FEATURE] [hint]"
+    decide.py restore "[FEATURE]"
 
 `cancel` with a reason lets something pass as it is: a finding such as REV-2.1, or the work of a
 ticket that a check stopped. It holds only for that check and that code. `retry` has it repaired.
@@ -15,7 +16,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from buildmax import branches, build, helper, log, ship, show, spec, state
+from buildmax import branches, build, helper, log, migrations, release, ship, show, spec, state
 from buildmax.state import StateError, change
 
 
@@ -56,7 +57,7 @@ def retry(common_dir, feature, ticket_id, hint):
     """Give a stopped ticket new tries, on the work that is there."""
     with change(common_dir, feature) as current:
         ticket = _open_ticket(current["tickets"], ticket_id)
-        ticket.update(tries=0)
+        ticket.update(tries=0, begun=[])
         ticket.pop("stopped", None)
         if ticket.get("branch") and not branches.branch_exists(common_dir, ticket["branch"]):
             ticket.update(status="todo", branch=None)
@@ -74,6 +75,8 @@ def judge(common_dir, feature, id, words, *, accept):
         raise StateError(f"Give the reason too: `/buildmax:cancel {id} <reason>`")
     if accept and id.startswith("SEC"):
         ship.allow_secret(common_dir, feature, id, words)
+    if accept and finding.get("backup"):
+        migrations.need_backup(words, id)
     # A review is not repeated, so there the user's word stays.
     commit = None if id[:3] == "REV" else branches.head_of(common_dir, branches.ref(feature))
     with change(common_dir, feature) as current:
@@ -129,7 +132,9 @@ def main(action, text):
             name, rest = "", f"{name} {rest}".strip()
         feature = state.find(common_dir, branch, name)
         go_on = f"\n\nNext: {build.go_on(feature)}"
-        if "-" in ticket_id:
+        if action == "restore":
+            print(release.restore(common_dir, feature))
+        elif "-" in ticket_id:
             print(judge(common_dir, feature, ticket_id, rest, accept=action == "cancel") + go_on)
         elif action == "retry":
             print(retry(common_dir, feature, ticket_id, rest) + go_on)

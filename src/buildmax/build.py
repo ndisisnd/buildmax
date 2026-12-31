@@ -221,6 +221,10 @@ def next_steps(common_dir, feature, guide=None):
 
     `guide` is the text of the user's testing guide, when the main thread has just written it.
     """
+    if state.load(common_dir)[feature]["step"] == "ship":
+        from buildmax import release  # noqa: PLC0415 - it uses this module.
+
+        return release.go_on(common_dir, feature)
     waiting = resume(common_dir, feature)
     remove_folders(common_dir, feature)
     current = state.load(common_dir)[feature]
@@ -465,11 +469,18 @@ def main(action, name=""):
         from buildmax import changelog  # noqa: PLC0415 - it uses this module.
 
         changelog.take(common_dir, feature, sys.stdin.read())
-    tickets = state.load(common_dir)[feature]["tickets"]
-    if action in ("check", "split") and any(
-        ticket.get("branch") != feature for ticket in tickets.values()
+    current = state.load(common_dir)[feature]
+    tickets = current["tickets"]
+    if (
+        action in ("check", "split")
+        and current["step"] == "build"
+        and any(ticket.get("branch") != feature for ticket in tickets.values())
     ):
         print(f"The tickets of {feature}:\n\n{show(tickets)}\n\nNext: {SCRIPT} start {feature}")
+    elif action == "check" and (
+        current["step"] == "ship" or (current.get("preview") or {}).get("outcome") == "accepted"
+    ):  # Shipping can take longer than Claude Code gives to this command.
+        print(f"The user accepted {feature}. To ship it, {GO_ON.format(SCRIPT, feature)}")
     else:
         print(next_steps(common_dir, feature, sys.stdin.read() if action == "steps" else None))
 

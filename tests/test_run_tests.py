@@ -349,31 +349,6 @@ def test_tests_that_hang_are_stopped_with_everything_they_started(project):
     assert state_of.stdout.strip() in (b"", b"Z")
 
 
-def test_the_command_runs_what_changed_since_the_ticket_began(shop, tmp_path, capfd):
-    def run(*args):
-        code = run_tests.main(*args)
-        shown = capfd.readouterr()
-        return code, shown.out + shown.err
-
-    ticket = shop.repo.worktree(tmp_path / "ticket", "ticket")
-    shop.monkeypatch.chdir(ticket / "src")
-    shop.monkeypatch.setenv("GIT_DIR", shop.repo.common_dir)  # As in a git hook.
-    code, shown = run()
-    assert code == 1
-    assert "not the folder of a ticket" in shown
-
-    base = subprocess.run(["git", "rev-parse", "HEAD"], check=True, capture_output=True, text=True)
-    state.create(shop.repo.common_dir, "feature")
-    with state.change(shop.repo.common_dir, "feature") as current:
-        building = {"status": "building", "branch": "ticket", "base": base.stdout.strip()}
-        current.update(step="build", tickets={"T1": building})
-    shop.write({"src/price.py": "total = lambda n: n * 2\n"}, ticket)
-    assert run() == (0, "1 test passed.\n")
-    assert shop.rows()[0]["ticket"] == "T1"
-    assert "2 tests passed" in run("all")[1]
-    assert run("nonsense")[0] == 1
-
-
 def test_a_project_without_recorded_tests_is_told_what_to_do(repo):
     with pytest.raises(state.StateError, match="/buildmax:setup"):
         run_tests.run_tests(str(repo.folder), None)

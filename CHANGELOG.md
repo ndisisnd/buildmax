@@ -4,6 +4,24 @@ All notable changes to this project will be documented here.
 
 ## 2027-01-01
 
+### [17] — Ship a feature until it is live
+
+When the last checks pass, buildmax now merges the feature and brings it to the people who use it. A web app goes live on Vercel or Cloudflare, and a tool gets a tagged release. Then buildmax tries what is live, and when something is wrong, says so at once and offers to bring the version before back. A change that deletes stored data waits for a backup and the user's yes. This is phase 13 of the buildmax v0.1.0 plan.
+
+Spec: buildmax-v0.1.0 (.nxtup/in progress/buildmax-v0.1.0.md)
+
+- `src/buildmax/release.py`: Added the merge, the way to live or a release, the restore and the closing of a feature
+- `src/buildmax/migrations.py`: Added the trial of a migration on an empty local database, and the rule about backups
+- `src/buildmax/smoke.py`: Added the smoke tests of a live app and a released tool
+- `src/buildmax/tags.py`: Added the version number, the tag and the release at GitHub
+- `src/buildmax/hosts.py`: Added what is live, deploy and restore for Vercel and Cloudflare
+- `skills/restore/SKILL.md`: Added `/buildmax:restore`, which only the user can start
+- `src/buildmax/ship.py`: Changed to run the full test suite and the migration check before the merge
+- `src/buildmax/helper.py`, `brief.py`: Changed so that a helper that ends without finishing counts as a failed try, and one that cannot go on stops the ticket at once
+- `src/buildmax/`, `skills/build/SKILL.md`, `pyproject.toml`: Changed the other scripts, texts and test settings to fit these
+- `tests/`: Added tests of these
+- Follow-up: no real GitHub, Vercel or Cloudflare account has been used
+
 ### [16] — Check an accepted feature and open its pull request
 
 When the user accepts a feature, buildmax now goes on by itself. It takes in the newest main branch, runs the last checks side by side, writes one changelog entry for the whole feature, and opens the pull request. A problem goes back to be repaired, or waits for the user, who can let anything pass with a reason, except a leaked secret. Helpers are also told to open all the files they need in one step. This is phase 12 of the buildmax v0.1.0 plan, with phases 1 and 2 of v0.2.0.

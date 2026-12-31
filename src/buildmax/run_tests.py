@@ -1,8 +1,5 @@
-"""Runs the tests that a change can affect, or all of them:
+"""Runs the tests that a change can affect, or all of them.
 
-    run_tests.py [all | COMMIT]
-
-Without an argument, the change is all work of the ticket whose folder this is, committed or not.
 Vitest itself knows which tests a change affects. pytest does not, so for Python the imports of
 the project are followed here. Any other test command always runs whole.
 """
@@ -13,13 +10,10 @@ import re
 import shlex
 import signal
 import subprocess
-import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from xml.etree import ElementTree
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from buildmax import checks, scans, state
 
@@ -482,32 +476,3 @@ def _missing_files(commit, roots):
             f"\nNot in this folder, because git ignores it: {', '.join(missing)}. A test that needs "
             "a value from it fails here. Let the test set a made-up value itself."
         )
-
-
-def _base(root):
-    """Return the commit where the work of the ticket in this folder began."""
-    commit = checks.Commit(root)
-    if not commit.ticket:
-        raise state.StateError(
-            "This is not the folder of a ticket. Say `all`, or name the commit where the change "
-            "begins."
-        )
-    return state.load(commit.common_dir)[commit.feature]["tickets"][commit.ticket]["base"]
-
-
-def main(scope=""):
-    """Return the exit code: 1 when a test failed, or when the tests could not run."""
-    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_COMMON_DIR"):
-        os.environ.pop(name, None)  # A git hook sets these, and they can name another folder.
-    top = scans.git(os.getcwd(), "rev-parse", "--show-toplevel").stdout.decode().rstrip("\n")
-    try:
-        since = None if scope == "all" else scope or _base(top)
-        passed, shown = run_tests(top, since)
-    except (state.StateError, scans.NotRunError) as reason:
-        passed, shown = False, reason
-    print(shown)
-    return 0 if passed else 1
-
-
-if __name__ == "__main__":
-    sys.exit(main(*sys.argv[1:]))
