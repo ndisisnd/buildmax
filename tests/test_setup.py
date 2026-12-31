@@ -17,11 +17,16 @@ COMMAND = re.search(r"^!`(.+)`$", SKILL, re.MULTILINE).group(1)
 
 
 COOK = """
-import pathlib, sys
+import json, pathlib, sys
 here = pathlib.Path(__file__).parent
 with open(here / "calls", "a") as calls:
     print(*sys.argv[1:], file=calls)
-print((here / "answer").read_text())
+answer = (here / "answer").read_text()
+if commands := json.loads(answer).get("commands"):
+    lock = pathlib.Path(sys.argv[-1], ".cook/stack.lock.json")
+    lock.parent.mkdir(exist_ok=True)
+    lock.write_text(json.dumps({"parts": [], "install": {"commands": commands}}))
+print(answer)
 """
 
 
@@ -73,6 +78,48 @@ def files(folder):
 def test_only_the_user_starts_setup_and_its_command_needs_no_prompt():
     assert "\ndisable-model-invocation: true\n" in SKILL
     assert f"\nallowed-tools: Bash({COMMAND})\n" in SKILL
+
+
+def test_the_browser_for_the_journeys_comes_before_the_first_feature(repo):
+    (repo.folder / "node_modules/.bin").mkdir(parents=True)
+    (repo.folder / "node_modules/.bin/playwright").touch()
+    line = "! npx playwright install --only-shell chromium && git add "
+    assert f"\n{line}" in setup(repo.folder)
+
+
+def test_its_closing_line_commits_only_what_setup_added(repo, computer):
+    (repo.folder / "package.json").write_text("{}")
+    repo.git("add", ".")
+    repo.git("commit", "-q", "-m", "app")
+    (repo.folder / "first").write_text("unfinished work")
+    (repo.folder / "half done.txt").write_text("staged by the user")
+    repo.git("add", "half done.txt")
+    (repo.folder / ".env").write_text("KEY=1")
+    (repo.folder / "node_modules").mkdir()
+    computer.program("npm", "echo x > node_modules/x; echo '{\"a\": 1}' > package.json")
+    computer.cook_answers(**applied("web", ESLINT), commands=["npm install -D eslint"])
+    computer.program("prek")  # The first try leaves a part undone, and its files count too.
+    computer.program("brew")
+    (computer.bin / "osv-scanner").unlink()
+    assert "\n! " not in setup(repo.folder)
+    computer.program("osv-scanner")
+    (repo.folder / "biome.json").unlink()
+
+    output = setup(repo.folder)
+
+    line = re.search(r"^! (.+)$", output, re.MULTILINE)[1]
+    subprocess.run(["/bin/sh", "-c", line], cwd=repo.folder, check=True, capture_output=True)
+    assert repo.git("show", "--format=", "--name-only", "HEAD").split() == [
+        *(".cook/stack.lock.json", "CHANGELOG.md", "CLAUDE.md", "biome.json"),
+        *("package.json", "prek.toml"),
+    ]
+    assert "half done.txt" in repo.git("diff", "--cached", "--name-only")
+    assert "changes of your own" not in output
+
+
+def test_the_user_hears_when_a_file_of_the_line_has_own_changes_too(repo):
+    (repo.folder / "CLAUDE.md").write_text("# Mine\n")
+    assert "also holds changes of your own: CLAUDE.md" in setup(repo.folder)
 
 
 def test_a_new_repo_without_commits_is_set_up(tmp_path):
@@ -220,7 +267,7 @@ def test_a_web_project_gets_the_recommended_tools_and_biome_as_formatter_only(re
     output = setup(repo.folder)
 
     assert computer.cook_calls() == [
-        f"setup --apply --off hook.pre,hook.post,hook.stop --json --project {repo.folder}"
+        f"setup --apply --no-install --off hook.pre,hook.post,hook.stop --json --project {repo.folder}"
     ]
     assert computer.calls("npm") == ["add -D @biomejs/biome"]
     config = json.loads((repo.folder / "biome.json").read_text())
@@ -283,19 +330,58 @@ def test_each_part_of_a_repo_is_handled_in_its_own_folder(repo, computer):
     assert "docs/: no checks found" in output
 
 
-@pytest.mark.parametrize("fails", ["cook", "biome"])
-def test_a_failed_install_is_undone_so_that_the_next_run_tries_again(repo, computer, fails):
+FOR_ESLINT = (
+    "npm install -D @typescript/native@npm:typescript@~7.0.2 typescript-eslint@^8 "
+    "@vitest/eslint-plugin@^1.6.28"
+)
+
+
+@pytest.mark.parametrize(
+    ("own", "installed"),
+    [
+        ("~5.9.3", "typescript-eslint@^8 @vitest/eslint-plugin@1.6.27"),
+        ("^6.0.2", "typescript-eslint@^8 @vitest/eslint-plugin@^1.6.28"),
+        (None, FOR_ESLINT.replace("npm install -D ", "").replace("7.0.2", "7.1.2")),
+    ],
+)
+def test_the_tools_fit_the_typescript_of_the_project(repo, computer, own, installed):
+    (repo.folder / "package.json").write_text(
+        json.dumps({"devDependencies": {"typescript": own} if own else {}})
+    )
+    computer.cook_answers(**applied("web", ESLINT), commands=[FOR_ESLINT])
+
+    setup(repo.folder)
+
+    assert computer.calls("npm")[0] == f"install -D {installed}"
+    assert last_outcome(repo) == "passed"
+
+
+def test_eslint_with_typescript_7_is_not_tried_and_the_user_hears_what_to_do(repo, computer):
+    (repo.folder / "package.json").write_text('{"devDependencies": {"typescript": "~7.1.2"}}')
+    computer.cook_answers(**applied("web", ESLINT), commands=[FOR_ESLINT])
+
+    output = setup(repo.folder)
+
+    assert "It has TypeScript 7, and ESLint" in output
+    assert "npm install -D oxlint" in output
+    assert computer.calls("npm") == []
+    assert computer.cook_calls()[1:] == [f"remove --apply --json --project {repo.folder}"]
+
+
+@pytest.mark.parametrize("fails", ["install", "add"])
+def test_a_failed_install_is_undone_and_shows_the_reason(repo, computer, fails):
     (repo.folder / "package.json").write_text("{}")
-    failed = {"installed": False, "installError": "no network\nmore"} if fails == "cook" else {}
-    computer.cook_answers(**applied("web", ESLINT, **failed))
-    computer.program("npm", "exit 1")
+    computer.cook_answers(**applied("web", ESLINT), commands=["npm install -D vitest"])
+    computer.program("npm", f'[ $1 != {fails} ] || {{ echo "npm error disk is full"; exit 1; }}')
 
     output = setup(repo.folder)
 
     assert computer.cook_calls()[1:] == [f"remove --apply --json --project {repo.folder}"]
     assert not (repo.folder / "biome.json").exists()
-    assert "Not done: " in output
+    assert re.search(rf"Not done: .*`npm {fails} -D .*disk is full", output, re.DOTALL)
+    assert "internet" not in output
     assert "Tools for" not in output
+    assert "! git add" not in output
     assert last_outcome(repo) == "failed"
 
 

@@ -456,6 +456,23 @@ def test_the_user_lets_the_work_pass_one_check_for_this_code_only(proven, capsys
     assert proven.rows("let pass")[0]["detail"] == "tests: the test is wrong"
 
 
+def test_a_behaviour_that_was_there_already_is_let_pass_before_there_is_a_message(opened, capsys):
+    build_ = opened(tickets=None)
+    build_.repo.commit("there.txt")
+    build_.write({"test_a.py": "def test_csv_1_1(): pass\ndef test_csv_1_2(): pass\n"})
+    with pytest.raises(StateError, match="pass before the code exists"):
+        build_.red()
+    helper.stop(build_.work(), "The app does this already.")
+
+    decide.main("cancel", "T1 the app does this already")
+    assert "something else stops it" not in capsys.readouterr().out
+    assert "brief T1 feature" in build.next_steps(*build_.where)
+    shown = helper.brief(build_.work())
+    assert "Write a test" not in shown
+    build_.finish(message="🔧 chore: tests\n\n- test_a.py")
+    assert build_.ticket()["status"] == "done"
+
+
 def test_what_the_user_let_pass_is_checked_again_when_the_code_changes(proven, monkeypatch):
     monkeypatch.setattr(run_tests, "run_tests", lambda *_: (False, "red"))
     with pytest.raises(StateError, match="red"):
@@ -596,6 +613,35 @@ def test_a_commit_that_skipped_its_checks_is_checked_without_tickets_too(shared)
     shared.programs.program("prek")
     shared.finish(message=NAMED)
     assert "--from-ref" in shared.programs.calls("prek")[-1]
+
+
+def test_a_helper_deletes_only_files_that_git_can_bring_back(shared, monkeypatch, capsys):
+    repo = shared.repo
+    kept = ("mine.txt", "new.txt", ".hidden", "docs/specs/feature.md", "CHANGELOG.md")
+    repo.commit("CHANGELOG.md")
+    with state.change(*shared.where) as current:
+        current["tickets"]["T1"]["base"] = repo.git("rev-parse", "HEAD")
+
+    def remove(*files):
+        monkeypatch.setattr("sys.stdin", io.StringIO("\n".join(files)))
+        assert helper.main("remove", "T1", "feature") == 0
+
+    (repo.folder / "pytest.ini").write_text("changed by the user")
+    (repo.folder / "new.txt").write_text("not in git")
+    outside = repo.folder.parent / "outside"
+    outside.write_text("x")
+    for file in (*kept[1:], "pytest.ini", "../outside", str(outside), "docs"):
+        with pytest.raises(StateError, match="Nothing was deleted"):
+            remove("first", file)
+    assert (repo.folder / "first").exists()
+
+    assert "remove T1 feature" in helper.brief(shared.work())
+    remove(f"{repo.folder}/first")
+    assert not (repo.folder / "first").exists()
+    assert "first" in capsys.readouterr().out
+    message = NAMED + "\n- first — remove it\n\nNot mine: new.txt, pytest.ini"
+    shared.finish(message=message)
+    assert "first" in repo.git("show", "--format=", "--name-only", "--diff-filter=D", "HEAD")
 
 
 # Helpers that stop without finishing

@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from buildmax import (
     branches,
     build,
+    crash,
     journeys,
     log,
     migrations,
@@ -77,8 +78,10 @@ def open_change(folder, name, text):
     more = {"small": guide, "approved": parts, "review": {"rounds": 0, "findings": {}}}
     spec.open_feature(folder, name, main=main, **more)
     log.add(common_dir, name, "small change", "passed", text)
-    for part in branches.installs(folder) if apart else ():
-        branches.logged(common_dir, name, None, "install packages", branches.install, *part)
+    for place, _, command in branches.installs(folder) if apart else ():
+        branches.logged(
+            common_dir, name, None, "install packages", branches.install, place, command
+        )
     build.start_build(common_dir, name, None)
     return f"{build.next_steps(common_dir, name)}\nWhen it has ended, {build.go_on(name)}"
 
@@ -221,7 +224,4 @@ def main(name):
 
 
 if __name__ == "__main__":
-    try:
-        main(*sys.argv[1:])
-    except (StateError, scans.NotRunError) as reason:
-        print(reason)
+    crash.run(main, *sys.argv[1:])

@@ -99,7 +99,7 @@ def tool(source, tag, part):
         clone = os.path.join(temp, "release")
         for folder, lock, command in branches.installs(clone):
             if lock != "uv.lock":  # uv does that itself when it installs the tool.
-                branches.install(folder, lock, command)
+                branches.install(folder, command)
         copy = show.Copy(clone, "HEAD", part)
         try:
             show.install(copy)

@@ -4,6 +4,25 @@ All notable changes to this project will be documented here.
 
 ## 2027-01-01
 
+### [19] — Take a new web app from setup to live
+
+A new web app now goes from setup to live with only buildmax's own steps, tried from start to end with a real model on a stand-in for the host. The trial showed what was in the way, and that is repaired: tools now install next to TypeScript 5, 6 and 7, setup ends with one line that keeps only its own files in git, and an approval commits the spec by itself. A fault in buildmax is told in one plain sentence. This is phase 15, the last one, of the buildmax v0.1.0 plan.
+
+Spec: buildmax-v0.1.0 (.nxtup/in progress/buildmax-v0.1.0.md)
+
+- `README.md`: Added what buildmax does, how to start it, its commands and what is not proven yet
+- `src/buildmax/tools.py`, `branches.py`: Fixed the setup of web projects, with versions that fit the project's TypeScript and the real reason when an install fails
+- `src/buildmax/setup_repo.py`: Added the closing line that commits only what setup changed
+- `src/buildmax/crash.py`: Added a log row and a plain sentence for a fault in buildmax itself
+- `src/buildmax/approve.py`, `skills/approve/SKILL.md`: Changed so that an approval commits the spec, and frees a ticket that the old spec had stopped
+- `src/buildmax/ship.py`: Fixed a crash before the pull request when the user had accepted a review finding
+- `src/buildmax/helper.py`, `brief.py`: Added a safe way for a helper to delete files that nothing uses any more
+- `src/buildmax/review.py`, `agents/reviewer.md`: Changed so that a whole unused file can be reported
+- `src/buildmax/decide.py`: Fixed that letting a check pass could stop again at once
+- `src/buildmax/`, `skills/build/SKILL.md`, `skills/spec/SKILL.md`: Changed the other scripts and texts to fit these
+- `tests/`: Added tests of these
+- Follow-up: GitHub, Vercel, Cloudflare and OSV-Scanner still need a first try with a real account
+
 ### [18] — Make a small change without a spec
 
 A small change or a bug fix now goes from the request to the preview with no spec and no tickets. The user asks in plain words, and that is the approval. A bug fix still comes with a test that failed first. When the real change turns out to touch stored data, an API or a critical journey, it cannot ship this way and moves to the full route with its work kept. This is phase 14 of the buildmax v0.1.0 plan.

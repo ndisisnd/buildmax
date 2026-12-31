@@ -27,7 +27,7 @@ def answer(prompt, folder):
     if not found:
         return None
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    from buildmax import preview, spec, state  # noqa: PLC0415
+    from buildmax import crash, preview, spec, state  # noqa: PLC0415
 
     text = found[1].strip()
     head, _, body = text.partition("\n")
@@ -57,6 +57,8 @@ def answer(prompt, folder):
             )
     except state.StateError as reason:
         shown = f"Nothing was recorded. Tell the user: {reason}"
+    except Exception as error:  # noqa: BLE001 - whatever went wrong.
+        shown = crash.told(error, folder)
     return f"buildmax: {shown}"
 
 

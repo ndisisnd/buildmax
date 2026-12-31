@@ -18,7 +18,7 @@ Agents write, run and review all code and tests. You never do, also not by a she
 python3 -I -S "${CLAUDE_PLUGIN_ROOT}/src/buildmax/build.py" start <feature>
 ```
 
-- When a helper found something wrong or missing in the spec, ask the user. Never decide it yourself. `/buildmax:spec` changes the spec.
+- When a helper found something wrong or missing in the spec, ask the user, with the answer that you recommend. Never decide it yourself. They answer by typing `/buildmax:spec <their answer>`, because only that lets you change the spec.
 - When a ticket stopped, or a finding waits for a decision, tell the user the cause in plain English and the choices that the script names. Go on with the other work.
 
 - When the user says in the chat that something is wrong in the preview, record their own words, with the IDs of the criteria that it is about. This is never a way to accept: that is only for the user, with `/buildmax:accept`.

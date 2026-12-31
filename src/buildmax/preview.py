@@ -11,7 +11,7 @@ STEPS = """The acceptance tests passed. Now write the guide with which the user 
 {criteria}
 
 - Plain English for a product owner: what to do, then what they should see, with the exact words on the screen. Where you do not know them, look at: {files}
-- For a tool, write each command to type between backticks.
+- For a tool, write each command to type between backticks, by its own name. The preview installs it, and the guide says how to begin.
 - No step for what a person cannot see, or what tests prove better. Give that as `tested`, with the reason.
 {old}
 {command} <<'EOF'

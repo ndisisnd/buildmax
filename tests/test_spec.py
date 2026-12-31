@@ -237,11 +237,23 @@ def test_the_user_approves_the_spec_and_later_only_what_changed(repo, tmp_path):
     assert spec.check(repo.common_dir, "feature").waiting == waiting
 
     shown = run(repo.folder, COMMAND.replace("$ARGUMENTS", "feature"))
-    assert shown.endswith("- Critical: CSV-1.1\n- Major: CSV-1.4\n- Text: out of scope\n")
+    assert ":\n- Critical: CSV-1.1\n- Major: CSV-1.4\n- Text: out of scope\n\n" in shown
     assert spec.check(repo.common_dir, "feature").waiting == []
     rows = log.rows(repo.common_dir, "feature")
     assert logged(repo) == [("approve spec", "passed")] * 2
     assert rows[1]["parts"] == waiting
+
+
+def test_an_approval_commits_the_spec_and_nothing_else(repo):
+    state.create(repo.common_dir, "feature")
+    repo.write_spec()
+    (repo.folder / "mine").write_text("half done")
+    repo.git("add", "mine")
+    approve.approve(repo.common_dir, "feature")
+    assert repo.git("show", "--name-only", "--format=%s") == (
+        "📝 docs(spec): approve feature\n\ndocs/specs/feature.md"
+    )
+    assert repo.git("status", "--porcelain") == "A  mine"
 
 
 def test_layout_is_no_change(approved):

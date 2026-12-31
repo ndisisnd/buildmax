@@ -11,7 +11,7 @@ from collections import namedtuple
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from buildmax import log, state
+from buildmax import crash, log, state
 from buildmax.scans import git
 from buildmax.state import StateError
 
@@ -306,7 +306,4 @@ def main(action, name=""):
 
 
 if __name__ == "__main__":
-    try:
-        main(*sys.argv[1:])
-    except StateError as reason:
-        print(reason)
+    crash.run(main, *sys.argv[1:])

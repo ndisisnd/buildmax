@@ -16,7 +16,19 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from buildmax import branches, build, helper, log, migrations, release, ship, show, spec, state
+from buildmax import (
+    branches,
+    build,
+    crash,
+    helper,
+    log,
+    migrations,
+    release,
+    ship,
+    show,
+    spec,
+    state,
+)
 from buildmax.state import StateError, change
 
 
@@ -104,13 +116,18 @@ def let_pass(common_dir, feature, ticket_id, reason):
         ticket.pop("stopped", None)
     row = (f"{gate['name']}: {reason}", ticket_id)
     log.add(common_dir, feature, "let pass", "passed", *row)
+    told = f"You let {ticket_id} pass the check of {gate['name']}, because {reason}"
+    if not ticket.get("message"):  # It stopped before there was one to commit with.
+        with change(common_dir, feature) as current:
+            current["tickets"][ticket_id].update(tries=0, begun=[])
+        return f"{told}\nA helper finishes it."
     try:
         shown = helper.finish(helper.Work(common_dir, feature, ticket_id, gate["names"]), "")
     except StateError as why:
         with change(common_dir, feature) as current:
             current["tickets"][ticket_id]["stopped"] = str(why)[-1000:]
         shown = f"Now something else stops it: {why}"
-    return f"You let {ticket_id} pass the check of {gate['name']}, because {reason}\n{shown}"
+    return f"{told}\n{shown}"
 
 
 def _open_ticket(tickets, ticket_id):
@@ -149,4 +166,4 @@ def main(action, text):
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:])
+    crash.run(main, *sys.argv[1:])

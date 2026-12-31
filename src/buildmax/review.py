@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from buildmax import branches, build, log, run_tests, scans, spec, state
+from buildmax import branches, build, crash, log, run_tests, scans, spec, state
 from buildmax.helper import MISTAKE
 from buildmax.scans import TEST_FILE
 from buildmax.state import StateError, change
@@ -173,15 +173,18 @@ def _problems(work, finding):
         yield f"The kind must be one of {', '.join(KINDS)}."
     if finding["severity"] not in ("Critical", "Major"):
         yield "Only Critical or Major problems count. Drop it."
+    if not finding["words"]:
+        yield "Say in one sentence what is wrong."
     place = re.fullmatch(r"(.+):(\d+)-(\d+)", finding["where"])
+    if kind == "unused" and not place and not name:
+        yield from _file_in_use(work, finding["where"])
+        return
     if not place:
         yield "Name the place as file:first-last."
     file, first, last = place[1], int(place[2]), int(place[3])
     text = work.text(file).splitlines()
     if not 1 <= first <= last <= len(text):
         yield f"There are no lines {first}-{last} in {file}."
-    if not finding["words"]:
-        yield "Say in one sentence what is wrong."
     lines = set(range(first, last + 1))
     changed = lines & work.changes.get(file, ("", set()))[1]
     if kind == "bug":
@@ -203,8 +206,23 @@ def _problems(work, finding):
         yield from _not_failing(work, *finding.get("test", "").partition("\n")[::2])
 
 
+def _file_in_use(work, file):
+    """Yield why a whole file is not left unused by this feature."""
+    if file not in work.git("ls-tree", "-r", "--name-only", work.commit).splitlines():
+        yield f"There is no file {file}. Give a path alone, or file:first-last."
+    name = os.path.basename(file)
+    if CODE.search(name):  # Imports leave out the ending.
+        name = os.path.splitext(name)[0]
+    yield from _uses(work, name, file, range(len(work.text(file).splitlines()) + 1))
+    old = scans.git(work.folder, "cat-file", "-e", f"{work.base}:{file}").returncode == 0
+    if old and not any(name in gone for *_, gone in work.changes.values()):
+        yield "This was there before this feature."
+
+
 def _uses(work, name, file, lines):
-    found = work.git("grep", "-nwF", "-e", name, work.commit, "--", *scans.EDITED)
+    places = (*scans.EDITED, ":!CHANGELOG.md")
+    found = scans.git(work.folder, "grep", "-InwF", "-e", name, work.commit, "--", *places)
+    found = found.stdout.decode(errors="replace")
     for use in found.splitlines():
         _, other, number, _ = use.split(":", 3)
         if not TEST_FILE.search(other) and (other != file or int(number) not in lines):
@@ -271,8 +289,4 @@ def main(action, feature, *commit):
 
 
 if __name__ == "__main__":
-    try:
-        main(*sys.argv[1:])
-    except (StateError, scans.NotRunError) as reason:
-        print(reason)
-        sys.exit(1)
+    crash.run(main, *sys.argv[1:], failed=1)

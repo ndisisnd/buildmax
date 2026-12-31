@@ -187,6 +187,28 @@ def test_old_code_that_the_feature_left_unused_is_a_finding(opened, repo):
     assert "REV-1.1" in feature.report(left)
 
 
+def test_a_whole_file_that_nothing_uses_is_reported_by_its_path(opened, repo):
+    (repo.folder / "page.py").write_text("import tool\nICON = 'old.png'\nLOGO = 'new.png'\n")
+    for name in ("old.png", "new.png", "tool.py", "apart.txt"):
+        (repo.folder / name).write_bytes(b"\0\xff")
+    repo.git("add", ".")
+    repo.git("commit", "-q", "-m", "before")
+    feature = Feature(opened(tickets=None))
+    feature.commit(page="LOGO = 'new.png'\n", CHANGELOG="")
+    feature.built()
+    head = "## unused | Major | {}\nNothing uses it.\n"
+    shown = feature.report(
+        "".join(map(head.format, ("old.png", "tool.py", "new.png", "apart.txt", "no.png")))
+    )
+    assert "Recorded: REV-1.1, REV-1.2." in shown
+    for reason in (
+        r"new\.png: It is used in page\.py:1",
+        r"apart\.txt: This was there before",
+        r"no\.png: There is no file",
+    ):
+        assert re.search(reason, shown)
+
+
 # What scripts find
 
 

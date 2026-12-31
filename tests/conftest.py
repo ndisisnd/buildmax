@@ -69,6 +69,10 @@ ALL = ("CSV-1.1", "CSV-1.2", "CSV-1.3")
 
 # What git does for a project of years takes time in a test, and so does each wait for the disk.
 os.environ.update(
+    GIT_AUTHOR_NAME="t",
+    GIT_AUTHOR_EMAIL="t@example.com",
+    GIT_COMMITTER_NAME="t",
+    GIT_COMMITTER_EMAIL="t@example.com",
     GIT_CONFIG_NOSYSTEM="1",
     GIT_CONFIG_COUNT="2",
     GIT_CONFIG_KEY_0="maintenance.auto",
@@ -139,9 +143,8 @@ class Repo:
         """Open the feature of this branch, with a spec that is approved and committed."""
         state.create(self.common_dir, "feature")
         self.write_spec(text)
+        self.git("commit", "-q", "--allow-empty", "-m", "files")
         approve.approve(self.common_dir, "feature")
-        self.git("add", "docs")
-        self.git("commit", "-q", "-m", "spec")
 
     def worktree(self, folder, branch):
         self.git("worktree", "add", "-q", "-b", branch, str(folder))
@@ -244,9 +247,6 @@ def run_quickly(suite, again=(), only=()):
 @pytest.fixture
 def opened(repo, tmp_path, monkeypatch, request):
     """Return a function that starts a build with these tickets."""
-    for name in ("GIT_AUTHOR", "GIT_COMMITTER"):
-        monkeypatch.setenv(f"{name}_NAME", "t")
-        monkeypatch.setenv(f"{name}_EMAIL", "t@example.com")
     programs = Programs(tmp_path / "bin")
     monkeypatch.setenv("PATH", f"{programs.bin}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.chdir(repo.folder)

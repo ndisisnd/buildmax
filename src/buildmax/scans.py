@@ -43,6 +43,11 @@ def read(folder, file):
         return ""
 
 
+def recorded(root):
+    """Return what cook recorded about the project."""
+    return json.loads(read(root, os.path.join(".cook", "stack.lock.json")) or '{"parts": []}')
+
+
 def git(root, *args):
     return subprocess.run(["git", *args], cwd=root, check=False, capture_output=True)
 

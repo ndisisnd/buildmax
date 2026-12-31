@@ -248,12 +248,16 @@ def test_a_missing_browser_is_said_with_the_command_and_the_user_can_go_on(criti
 
 
 def test_the_pull_request_opens_with_what_was_accepted_and_is_kept_up_to_date(remote):
+    left = {"text": "Major | old.css:1-9: Nothing uses it. | none", "accepted": "it can stay"}
+    with state.change(*remote.where) as current:  # A finding of the review names no criteria.
+        current["review"]["findings"]["REV-1.1"] = left
     assert "https://github.com/me/shop/pull/1" in remote.entry()
     body = (remote.programs.bin / "gh.body").read_text()
     assert body.startswith("A bookkeeper can now")
     assert "- CSV-1.1: passed. WHEN the user downloads" in body
     assert "- CSV-1.3: not tested, because it is looks or wording." in body
     assert "passed each of its steps (1)" in body
+    assert "Reason: it can stay (REV-1.1)" in body
     assert remote.git("rev-parse", "origin/feature") == remote.git("rev-parse", "HEAD")
 
     # Main moves at the remote only.

@@ -5,14 +5,18 @@ It always ends with success, because Claude Code would show a failed command as 
 
 import os
 import re
-import subprocess
+import shlex
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from buildmax import log, prek, tools
+from buildmax import crash, log, prek, tools
+from buildmax.branches import ask_git
 
 START, END = "<!-- buildmax -->", "<!-- /buildmax -->"
+NEXT = """
+Next: type this line as it is. It keeps in git only what setup added or changed.{} Then `/buildmax:spec <your idea>` starts a feature.
+! {}git add {} && git commit -m '🔧 chore: set up buildmax' -- {}"""
 CHANGELOG = "# Changelog\n\nAll notable changes to this project will be documented here.\n"
 BLOCK = f"""{START}
 ## Commits and buildmax
@@ -28,8 +32,8 @@ class RefusedError(Exception):
 
 
 def set_up(folder):
-    """Set up the repo that contains `folder`, and return what was done."""
-    found = _git(folder, "rev-parse", "--show-toplevel", "--git-common-dir")
+    """Set up the repo that contains `folder`. Return what was done, and the line that commits it."""
+    found = ask_git(folder, "rev-parse", "--show-toplevel", "--git-common-dir")
     if found.returncode:
         raise RefusedError(
             "this folder is not inside a git repository. "
@@ -38,6 +42,7 @@ def set_up(folder):
     root, common_dir = found.stdout.splitlines()
     common_dir = os.path.realpath(os.path.join(folder, common_dir))  # It may be relative.
     writes, done = _plan(root)
+    before, folders = _not_in_git(root), os.listdir(root)
     for path, text in writes.items():
         with open(path, "w", encoding="utf-8", newline="") as file:
             file.write(text)
@@ -47,10 +52,43 @@ def set_up(folder):
     except tools.NotDoneError as reason:
         not_done.append(str(reason))
     done += added + [f"Not done: {reason}" for reason in not_done]
-    branch = _git(folder, "symbolic-ref", "--short", "-q", "HEAD").stdout.strip() or "HEAD"
+    branch = ask_git(folder, "symbolic-ref", "--short", "-q", "HEAD").stdout.strip() or "HEAD"
     outcome = "failed" if not_done else "passed"
-    log.add(common_dir, branch, "setup", outcome, "; ".join(done) or "nothing to change")
-    return done
+    now = _not_in_git(root)
+    own = {file for file in now if now[file] != before.get(file)}
+    mixed = own & before.keys()
+    for row in reversed(log.rows(common_dir, branch)):  # Runs that left something undone.
+        if row["action"] != "setup" or row["outcome"] != "failed":
+            break
+        earlier = now.keys() & set(row.get("files", ()))
+        own, mixed = own | earlier, mixed - earlier
+    detail = "; ".join(done) or "nothing to change"
+    log.add(common_dir, branch, "setup", outcome, detail, files=sorted(own))
+    if not own or not_done:
+        return done, ""
+    also = f" It also holds changes of your own: {', '.join(sorted(mixed))}." if mixed else ""
+    new = {file.partition("/")[0] for file in own} - set(folders)
+    names = sorted(
+        {file.partition("/")[0] if file.partition("/")[0] in new else file for file in own}
+    )
+    line = shlex.join(
+        os.path.relpath(os.path.join(root, name), os.path.realpath(folder)) for name in names
+    )
+    # Critical journeys need it, and the user would hear that only after the preview.
+    here = os.path.exists(os.path.join(root, "node_modules", ".bin", "playwright"))
+    browser = "npx playwright install --only-shell chromium && " if here else ""
+    return done, NEXT.format(also, browser, line, line)
+
+
+def _not_in_git(root):
+    """Return when each file was last changed that git does not have as it is now."""
+    places = ("--", ".", ":(exclude,glob)**/node_modules/**")
+    shown = ask_git(root, "status", "--porcelain", "-z", "--no-renames", "-uall", *places).stdout
+    found = {}
+    for file in (line[3:] for line in shown.split("\0")[:-1]):
+        path = os.path.join(root, file)
+        found[file] = os.lstat(path).st_mtime_ns if os.path.lexists(path) else None
+    return found
 
 
 def _plan(root):
@@ -101,23 +139,21 @@ def _with_block(old, name):
     return old[: marks[0].start()] + block + old[marks[1].end() :], "Updated the commit rule in"
 
 
-def _git(folder, *args):
-    return subprocess.run(["git", "-C", folder, *args], check=False, capture_output=True, text=True)
-
-
 def main():
     try:
-        done = set_up(os.getcwd())
+        done, line = set_up(os.getcwd())
     except RefusedError as reason:
         print(f"buildmax setup stopped, and nothing was changed: {reason}")
         return
     if done:
         print("buildmax setup:")
-        for line in done:
-            print(f"- {line}")
+        for each in done:
+            print(f"- {each}")
+        if line:
+            print(line)
     else:
         print("buildmax and kermit are already set up here. Nothing changed.")
 
 
 if __name__ == "__main__":
-    main()
+    crash.run(main)

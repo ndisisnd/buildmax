@@ -7,7 +7,10 @@ RULES = """Rules
 - Write the least code that meets the criteria. First look for something in the project to reuse.
 - Build nothing that no criterion names: no spare options, no layer with one user, no handling of cases that cannot happen.
 - Prefer what the language and the installed packages offer. A new package needs this line in the commit message: `Package <name>: <why nothing else does it>`.
-- Remove code that your change leaves unused.
+- Remove code that your change leaves unused. This deletes whole files, with one path on each line:
+   {command} remove {where} <<'EOF'
+<path>
+EOF
 - Do not commit in another way, and leave CHANGELOG.md and the spec alone.
 - When it cannot be done, or the spec is wrong or misses something that you need, do not try further. Say why, and end:
    {command} stuck {where} <<'EOF'
@@ -78,7 +81,8 @@ def brief(work):
         "changed": "\n".join(map(work.change_of, work.changed_tests())),
     }
     if not work.large:
-        steps = (*(TESTS if work.unproven() else ()), *CODE)
+        untested = work.unproven() and not work.passes("tests that fail first")
+        steps = (*(TESTS if untested else ()), *CODE)
     elif work.turn == "judge":
         steps = (MORE_TESTS, *JUDGE_TESTS[1:]) if work.ticket.get("late") else JUDGE_TESTS
     elif not work.turn:

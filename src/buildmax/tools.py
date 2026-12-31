@@ -3,9 +3,13 @@ programs that the commit checks and scans need."""
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+
+from buildmax import branches, scans
+from buildmax.state import StateError
 
 PROGRAMS = ("prek", "gitleaks", "osv-scanner")
 COOK = os.path.expanduser("~/.claude/skills/cook/scripts/cook_stack.py")
@@ -58,7 +62,7 @@ def _recommended(root):
             "cook is not installed, so this project got no lint, format or test tools. "
             "Install the cook skill in ~/.claude/skills/cook, then run setup again."
         )
-    answer = _cook(root, "setup", "--apply", "--off", OFF)
+    answer = _cook(root, "setup", "--apply", "--no-install", "--off", OFF)
     if answer["status"] == "already":
         return []
     if answer["status"] != "applied":
@@ -67,24 +71,50 @@ def _recommended(root):
     parts = answer.get("parts") or [{**answer, "root": "."}]
     parts = [{**part, **rows.get(part["root"], {})} for part in parts]
     bare = [part for part in parts if _needs_formatter(root, part)]
-    problem = None if answer["installed"] else answer["installError"].split("\n")[0]
-    for part in bare:
-        add = [part["packageManager"], "add", "-D", "@biomejs/biome"]
-        folder = os.path.join(root, part["root"])
-        if not problem and subprocess.run(add, cwd=folder, check=False, **SILENT).returncode:
-            problem = f"`{' '.join(add)}` failed"
-    if problem:
+    try:
+        _install(root)
+        for part in bare:
+            add = [part["packageManager"], "add", "-D", "@biomejs/biome"]
+            branches.install(os.path.join(root, part["root"]), add)
+    except (NotDoneError, StateError) as reason:
         # cook would call the project set up from now on, and the next run would not try again.
         _cook(root, "remove", "--apply")
         raise NotDoneError(
-            f"the project's tools could not be installed, so none were added ({problem}). "
-            "Check the internet connection, then run setup again."
-        )
+            f"the project got no lint, format or test tools. {reason} Then run setup again."
+        ) from None
     for part in bare:  # Only now, because cook leaves ESLint out when it sees this file.
         path = os.path.join(root, part["root"], "biome.json")
         with open(path, "w", encoding="utf-8") as file:
             file.write(BIOME)
     return [_summary(part, part in bare) for part in parts]
+
+
+def _install(root):
+    """Install the packages that cook chose, in versions that fit the project's own TypeScript."""
+    for line in scans.recorded(root).get("install", {}).get("commands", ()):
+        place, _, command = line.rpartition(" && ")
+        folder, words = os.path.join(root, place[len("cd ") :]), command.split()
+        package = json.loads(scans.read(folder, "package.json") or "{}")
+        own = {**package.get("dependencies", {}), **package.get("devDependencies", {})}
+        fitting = _fitting(words, own.get("typescript")) if "uv" not in words else words
+        branches.install(folder, fitting)
+
+
+def _fitting(words, own):
+    """cook means its packages for a project without TypeScript, and `own` is the version there."""
+    if not own:  # typescript-eslint takes no older one since 8.78.
+        return [re.sub(r"(npm:typescript)@~7\.0.*", r"\1@~7.1.2", word) for word in words]
+    version = int((re.search(r"\d+", own) or ["7"])[0])
+    if version >= 7 and any(word.startswith("typescript-eslint@") for word in words):
+        raise NotDoneError(
+            f"It has TypeScript {version}, and ESLint, which buildmax would add, cannot read that "
+            "yet. Oxlint can, and new Vite projects have it. To add it, run `npm install -D oxlint`, "
+            "`npx oxlint --init` and `npm pkg set scripts.lint=oxlint`."
+        )
+    if version < 6:  # The last one that takes it.
+        words = [re.sub(r"(@vitest/eslint-plugin)@.*", r"\1@1.6.27", word) for word in words]
+    # This one would take the place of the project's own `tsc`.
+    return [word for word in words if not word.startswith("@typescript/native@")]
 
 
 def _cook(root, *args):
@@ -137,7 +167,8 @@ def _summary(part, biome):
     if part.get("source") == "skip":
         return f"No tools for {part['root']}/: {part['reason']}"
     tools = [row for row in part["rows"] if row["piece"] in ("types", "lint", "format", "tests")]
-    added = [row["recommendLabel"] for row in tools if row["choice"] == "ADD"]
+    # cook's label names its own TypeScript, and the project keeps the one it has.
+    added = [row["recommendLabel"].replace(", TS 7", "") for row in tools if row["choice"] == "ADD"]
     if biome:
         added.append("Biome (formatter only)")
     kept = [row["yours"] for row in tools if row["choice"] != "ADD" and row["yours"]]

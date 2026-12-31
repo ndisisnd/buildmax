@@ -83,9 +83,9 @@ def test_a_build_starts_only_on_a_committed_spec_that_the_user_approved(repo):
     repo.write_spec()
     refused("/buildmax:approve")
     approve.approve(repo.common_dir, "feature")
-    refused("Commit .*feature.md")
-    repo.git("add", "docs")
-    repo.git("commit", "-q", "-m", "spec")
+    repo.git("reset", "-q", "HEAD^")
+    refused("Commit .*docs/")
+    approve.approve(repo.common_dir, "feature")
     repo.write_spec(SPEC.replace("every payment", "each payment"))
     refused("/buildmax:approve")
     repo.write_spec()
@@ -448,6 +448,20 @@ def test_a_build_without_tickets_follows_the_spec_when_it_changes(repo):
     approve.approve(repo.common_dir, "feature")
     assert "at its end only the IDs that it builds" in next_steps(repo)
     assert saved(repo)["T1"]["criteria"] == ["CSV-1.4"]
+
+
+def test_a_ticket_that_stopped_on_the_spec_goes_on_once_the_change_is_approved(repo):
+    repo.approved_spec()
+    split(repo, None)
+    with state.change(repo.common_dir, "feature") as current:
+        current["tickets"]["T1"].update(stopped="Two criteria clash.", tries=2, begun=["CSV-1.1"])
+    repo.write_spec(SPEC.replace("every payment", "each payment"))
+    assert "stopped" in next_steps(repo)
+
+    approve.approve(repo.common_dir, "feature")
+
+    assert "buildmax:helper" in next_steps(repo)
+    assert saved(repo)["T1"]["tries"] == 0
 
 
 def test_tickets_off_waits_for_the_users_own_files(repo):

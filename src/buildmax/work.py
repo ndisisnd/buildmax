@@ -2,7 +2,6 @@
 
 import difflib
 import os
-import subprocess
 
 from buildmax import branches, build, run_tests, scans, state
 from buildmax.state import StateError, change
@@ -37,15 +36,8 @@ class Work:
     def turn(self):
         return self.ticket.get("turn")
 
-    def git(self, *args, ok=(0,), **more):
-        result = subprocess.run(
-            ["git", "-c", "core.quotepath=off", *args],
-            cwd=self.folder,
-            check=False,
-            capture_output=True,
-            text=True,
-            **more,
-        )
+    def git(self, *args, ok=(0,)):
+        result = branches.ask_git(self.folder, "-c", "core.quotepath=off", *args)
         if result.returncode not in ok:
             raise StateError(f"Git could not do this. {result.stderr.strip()}")
         return result.stdout

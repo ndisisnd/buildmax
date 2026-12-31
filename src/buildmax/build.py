@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from buildmax import log, spec, state
+from buildmax import crash, log, spec, state
 from buildmax.branches import (
     ask_git,
     changed_code,
@@ -23,7 +23,7 @@ from buildmax.branches import (
     start_ticket,
     ticket_folder,
 )
-from buildmax.scans import NotRunError, git
+from buildmax.scans import git
 from buildmax.state import StateError, change
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -493,7 +493,4 @@ def main(action, name=""):
 
 
 if __name__ == "__main__":
-    try:
-        main(*sys.argv[1:])
-    except (StateError, NotRunError) as reason:
-        print(reason)
+    crash.run(main, *sys.argv[1:])

@@ -371,7 +371,9 @@ def github(folder, *args):
 def _acceptance(here):
     """Yield the result of each criterion, and what the user said."""
     accepted = {
-        name: found["accepted"] for _, found in let_pass(here) for name in found["criteria"]
+        name: found["accepted"]
+        for _, found in let_pass(here)
+        for name in found.get("criteria", ())  # A finding of the review names none.
     }
     for name, part in here.current["approved"].items():
         if "." in name and not part.startswith("Retired |"):

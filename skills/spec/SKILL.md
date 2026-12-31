@@ -28,6 +28,8 @@ Read each criterion again and repair it:
 
 - One behaviour, in one sentence: THE ... SHALL, with WHEN, WHILE, IF ... THEN or WHERE in front as needed.
 - A test can pass or fail on it. No words such as "fast", "clear" or "properly": give a number, an exact text, or a state that someone can see.
+- It holds together with each other one, also when two conditions are true at once, such as one field empty and another wrong.
+- The app does not do it yet, because a test for it must fail first.
 - It says what users get, not how the code does it. Drop one that nobody would miss, because each costs a test.
 - The error cases that this feature can meet are there: input that is empty, wrong or too large, something it needs that fails, no permission, the same action twice.
 

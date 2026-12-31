@@ -8,6 +8,4 @@ allowed-tools: Bash(python3 -I -S "${CLAUDE_PLUGIN_ROOT}/src/buildmax/approve.py
 
 !`python3 -I -S "${CLAUDE_PLUGIN_ROOT}/src/buildmax/approve.py" "$ARGUMENTS"`
 
-The text above is the result of the approval, which has already run. Show it to the user as it is.
-
-Only if it says "Approved the spec": commit the spec file by the commit rule of this project. Leave all other files out of the commit, also staged ones. Then stop.
+The text above is the result of the approval, which has already run. Show it to the user as it is, and stop.

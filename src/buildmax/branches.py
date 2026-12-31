@@ -1,13 +1,13 @@
 """The branches and folders of a feature and its tickets, and the main branch they came from."""
 
-import json
 import os
+import re
 import subprocess
 import time
 from threading import Lock
 
 from buildmax import results, spec, state
-from buildmax.scans import TEST_FILE, call, git
+from buildmax.scans import TEST_FILE, call, git, recorded
 from buildmax.state import StateError, change
 
 ADDING = Lock()  # Git cannot list its worktrees while it adds one.
@@ -73,8 +73,8 @@ def _start(common_dir, feature, ticket_id, recorded):
     with ADDING:
         folder = ticket_folder(common_dir, branch)
         _add_folder(common_dir, feature, branch, folder, recorded)
-    for part in installs(folder):
-        logged(common_dir, feature, ticket_id, "install packages", install, *part)
+    for place, _, command in installs(folder):
+        logged(common_dir, feature, ticket_id, "install packages", install, place, command)
     # Recorded last, so that a start that failed or was interrupted begins again.
     if not recorded:
         with change(common_dir, feature) as current:
@@ -115,13 +115,8 @@ def _add_folder(common_dir, feature, branch, folder, recorded):
 
 def installs(folder):
     """Return the folder, lock file and command of each install that a ticket's folder needs."""
-    try:
-        with open(os.path.join(folder, ".cook", "stack.lock.json"), encoding="utf-8") as file:
-            roots = [part["root"] for part in json.load(file)["parts"]]
-    except FileNotFoundError:
-        roots = ["."]
     found = {}
-    for root in roots:
+    for root in [part["root"] for part in recorded(folder)["parts"]] or ["."]:
         # A part without a lock file of its own shares the one at the top.
         places = [
             (os.path.normpath(os.path.join(folder, base)), lock)
@@ -130,23 +125,22 @@ def installs(folder):
         ]
         place = next((place for place in places if os.path.exists(os.path.join(*place))), None)
         if place:
-            found[place] = (*place, INSTALLS[place[1]])
+            found[place] = (*place, INSTALLS[place[1]].split())
     return found.values()
 
 
-def install(folder, lock, command):
+def install(folder, command):
     try:
-        result = call(command.split(), folder)
+        result = call(command, folder)
         failed, output = result.returncode, result.stdout
     except OSError as error:
         failed, output = True, str(error)
+    shown = " ".join(command)
     if failed:
-        says = "\n".join(output.strip().splitlines()[:5])
-        raise StateError(
-            f"The packages could not be installed in {folder}. `{command}` says:\n{says}\n"
-            f"Check the internet connection, and that {lock} is up to date. Then try again."
-        )
-    return command
+        lines = [re.sub(r"^npm (error|ERR!)", "", line).strip() for line in output.splitlines()]
+        says = "\n".join([line for line in lines if line][:10])
+        raise StateError(f"The packages were not installed in {folder}. `{shown}` says:\n{says}\n")
+    return shown
 
 
 def install_changed(folder, before):
@@ -154,7 +148,7 @@ def install_changed(folder, before):
     changed = ask_git(folder, "diff", "--name-only", before).stdout.splitlines()
     for place, lock, command in installs(folder):
         if os.path.relpath(os.path.join(place, lock), os.path.realpath(folder)) in changed:
-            install(place, lock, command)
+            install(place, command)
 
 
 def logged(common_dir, feature, ticket_id, action, run, *args):

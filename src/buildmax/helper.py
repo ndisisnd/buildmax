@@ -1,10 +1,10 @@
 """What a helper runs while it builds a ticket:
 
-    helper.py brief | code | test | red | finish | stuck TICKET FEATURE [CRITERION ...]
+    helper.py brief | code | test | red | remove | finish | stuck TICKET FEATURE [CRITERION ...]
 
 `red` checks that the new tests fail before the code exists. `finish` reads a commit message from
 stdin, checks and commits the work, and merges it into the feature branch. `stuck` stops the ticket,
-for the reason on stdin.
+for the reason on stdin. `remove` deletes the files on stdin, which nothing uses any more.
 
 A large ticket has a helper for the tests and one for the code, who begins with `code` instead of
 `brief`. From then on a change to those tests stops the merge, until a helper that the main thread
@@ -19,7 +19,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from buildmax import branches, build, checks, journeys, log, run_tests, scans, spec, state
+from buildmax import branches, build, checks, crash, journeys, log, run_tests, scans, spec, state
 from buildmax.brief import brief
 from buildmax.scans import TEST_FILE
 from buildmax.state import StateError, change
@@ -57,6 +57,26 @@ def stop(work, why):
     work.save(stopped=why.strip()[-1000:])
     log.add(work.common_dir, work.feature, "stop ticket", "failed", why.strip(), work.id)
     return "The ticket is stopped, and the user decides. Change nothing more, and report this."
+
+
+def remove(work, files):
+    """Delete files that git can bring back: committed, and unchanged since the ticket began."""
+    files = [file.replace(f"{work.folder}/", "", 1) for file in files if file.strip()]
+    base = work.ticket["base"]
+    known = set(work.git("ls-tree", "-r", "--name-only", base).splitlines())
+    known -= set(work.git("diff", "--name-only", "--no-renames", base).splitlines())
+    for file in files:
+        kept = file.startswith((".", spec.SPECS)) or "/." in file or file == "CHANGELOG.md"
+        if kept or file not in known:
+            raise StateError(
+                f"Nothing was deleted, because {file} is hidden, a document of buildmax, not in git, "
+                "or changed since this ticket began. Only the user can delete that."
+            )
+    for file in files:
+        os.remove(os.path.join(work.folder, file))
+    shown = f"Deleted: {', '.join(files)}"
+    log.add(work.common_dir, work.feature, "delete files", "passed", shown, work.id)
+    return f"{shown}. Name them in the commit message, as the other files that you changed."
 
 
 def take_over(work):
@@ -336,9 +356,7 @@ def _commit(work, message, own=(".",)):
     if skipped and not passes and os.path.exists(os.path.join(work.folder, "prek.toml")):
         # Not undone as above, because without tickets a commit can also be the user's.
         command = ["prek", "run", "--from-ref", since, "--to-ref", "HEAD"]
-        checked = subprocess.run(
-            command, cwd=work.folder, check=False, capture_output=True, text=True
-        )
+        checked = scans.call(command, work.folder)
         if checked.returncode:
             shown = checked.stdout[-4000:].strip()
             shown = f"A commit skipped its checks, and they fail:\n{shown}"
@@ -428,6 +446,8 @@ def main(action, ticket_id, feature, *names):
         return 1 if stopped else 0
     if action == "stuck":
         print(stop(work, sys.stdin.read()))
+    elif action == "remove":
+        print(remove(work, sys.stdin.read().splitlines()))
     elif action == "test":
         passed, shown = test(work)
         print(shown)
@@ -450,8 +470,4 @@ def main(action, ticket_id, feature, *names):
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main(*sys.argv[1:]))
-    except (StateError, scans.NotRunError) as reason:
-        print(reason)
-        sys.exit(1)
+    crash.run(main, *sys.argv[1:], failed=1)

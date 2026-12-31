@@ -148,11 +148,7 @@ def _quietly(command, part, root, files):
 
 def parts_of(root):
     """Return the parts of the project that have commands, as cook recorded them."""
-    try:
-        with open(os.path.join(root, ".cook", "stack.lock.json"), encoding="utf-8") as file:
-            return [part for part in json.load(file)["parts"] if part.get("commands")]
-    except FileNotFoundError:
-        return []
+    return [part for part in scans.recorded(root)["parts"] if part.get("commands")]
 
 
 def environment(part, root):
@@ -189,8 +185,9 @@ def versions(part, root):
 
 def check_tool(commit, check, root, files):
     """Run a tool that cook set up for the part in the folder `root`."""
-    with open(os.path.join(commit.root, ".cook", "stack.lock.json"), encoding="utf-8") as file:
-        part = next(part for part in json.load(file)["parts"] if part["root"] == root)
+    part = next((part for part in parts_of(commit.root) if part["root"] == root), None)
+    if not part:
+        raise scans.NotRunError("Its tool is not in .cook/stack.lock.json. Is that committed?")
     folder = os.path.normpath(os.path.join(commit.root, root))
     command = part_checks(part, folder)[check]
     files = [os.path.relpath(os.path.join(commit.root, file), folder) for file in files]

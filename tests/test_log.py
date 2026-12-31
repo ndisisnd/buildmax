@@ -1,8 +1,10 @@
+import json
+import re
 import subprocess
 import sys
 from pathlib import Path
 
-from buildmax import log
+from buildmax import log, state
 
 
 def test_a_row_tells_the_whole_story(repo):
@@ -56,3 +58,45 @@ for n in range(20):
     assert [w.wait() for w in writers] == [0] * 4
     actions = [row["action"] for row in log.rows(repo.common_dir, "feature")]
     assert sorted(actions) == sorted(f"{w}-{n}" for w in range(4) for n in range(20))
+
+
+SCRIPTS = Path(__file__).parents[1] / "src/buildmax"
+
+
+def test_a_crash_is_logged_and_told_in_one_plain_sentence(repo):
+    state.create(repo.common_dir, "feature", approved=5)
+    calls = (
+        ("build.py", 0, ("start", "feature")),
+        ("helper.py", 1, ("brief", "T1", "feature")),
+        ("decide.py", 0, ("cancel", "REV-1.1 it can stay")),
+    )
+    broken = {"T1": {"status": "building", "branch": "feature", "base": "x"}}
+    with state.change(repo.common_dir, "feature") as current:
+        current.update(step="build", tickets=broken, review=5)
+    for script, code, args in calls:
+        command = [sys.executable, "-I", "-S", SCRIPTS / script, *args]
+        done = subprocess.run(command, cwd=repo.folder, check=False, capture_output=True, text=True)
+        assert (done.returncode, done.stderr) == (code, ""), script
+        assert re.fullmatch(
+            r"buildmax itself has a fault here, not your project: \w+Error: .+ \(\w+\.py, line \d+\)\. "
+            r"Tell the user this\. Running the same command again is safe\. Then stop\.\n",
+            done.stdout,
+        )
+        row = log.rows(repo.common_dir, "feature")[-1]
+        assert (row["action"], row["outcome"]) == ("crash", "failed")
+        assert row["detail"].startswith(script)
+    assert len(log.rows(repo.common_dir, "feature")) == len(calls)
+
+
+def test_every_script_that_people_and_agents_run_tells_of_a_crash():
+    for name in ("approve", "build", "decide", "helper", "review", "setup_repo", "small", "spec"):
+        assert "    crash.run(main" in (SCRIPTS / f"{name}.py").read_text(), name
+
+
+def test_a_crash_while_results_are_taken_reaches_the_user(repo):
+    state.create(repo.common_dir, "feature", preview=5)
+    given = json.dumps({"prompt": "/buildmax:accept all passed", "cwd": str(repo.folder)})
+    command = [sys.executable, "-I", "-S", SCRIPTS / "accept.py"]
+    done = subprocess.run(command, input=given, check=True, capture_output=True, text=True)
+    assert done.stdout.startswith("buildmax: buildmax itself has a fault here")
+    assert log.rows(repo.common_dir, "feature")[-1]["action"] == "crash"

@@ -66,14 +66,12 @@ def run_tests(root, since=None):
     Return whether nothing stops the work, and what to show.
     """
     commit = checks.Commit(root)
-    try:
-        with open(os.path.join(root, ".cook", "stack.lock.json"), encoding="utf-8") as file:
-            parts = json.load(file)["parts"]
-    except FileNotFoundError:
+    parts = scans.recorded(root)["parts"]
+    if not parts:
         raise state.StateError(
             "This project has no recorded tools, so it is not known how its tests run. "
             "Type /buildmax:setup first, and commit what it adds."
-        ) from None
+        )
     files = tracked(root)
     changed = None
     if since:

@@ -29,6 +29,9 @@ test: src/cart.review.test.js
 <What it is.>
 name: oldTotal
 
+## unused | Major | src/old.css
+<A whole file: only its path, and what it was for.>
+
 ## extra | Major | src/cart.js:40-52
 <What it does, and that no criterion asks for it.>
 EOF
