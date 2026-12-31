@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented here.
 
+## 2027-01-01
+
+### [12] — Check buildmax's own commits with prek
+
+Commits to buildmax itself now go through the same kind of checks that it gives other projects: secrets first, then lint, formatting, merge conflicts and very large files.
+
+Spec: buildmax-v0.1.0 (.nxtup/in progress/buildmax-v0.1.0.md)
+
+- `prek.toml`: Added the checks, which use the tools that this repo has already
+  - a new clone needs `prek install --git-dir .git` once
+
 ## 2026-12-31
 
 ### [11] — Run only the tests that a change can affect

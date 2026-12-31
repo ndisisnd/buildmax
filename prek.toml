@@ -1,0 +1,45 @@
+# prek runs these checks on the staged files before each commit to buildmax itself.
+# The secrets come first, because another check could show the line that holds one.
+
+[[repos]]
+repo = "local"
+
+[[repos.hooks]]
+id = "secrets"
+name = "Secrets"
+language = "system"
+entry = "gitleaks git --pre-commit --staged --redact --no-banner"
+priority = 0
+fail_fast = true
+always_run = true
+pass_filenames = false
+
+[[repos.hooks]]
+id = "lint"
+name = "Lint"
+language = "system"
+entry = "uv run --no-sync ruff check --force-exclude"
+files = { glob = ["**/*.py"] }
+priority = 1
+
+[[repos.hooks]]
+id = "format"
+name = "Formatting"
+language = "system"
+entry = "uv run --no-sync ruff format --check --force-exclude"
+files = { glob = ["**/*.py"] }
+priority = 1
+
+[[repos]]
+repo = "builtin"
+
+[[repos.hooks]]
+id = "check-merge-conflict"
+name = "Merge conflicts"
+priority = 1
+
+[[repos.hooks]]
+id = "check-added-large-files"
+name = "Very large files"
+args = ["--maxkb=5000"]
+priority = 1
