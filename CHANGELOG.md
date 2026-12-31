@@ -4,6 +4,24 @@ All notable changes to this project will be documented here.
 
 ## 2026-12-31
 
+### [10] — Split an approved spec into tickets
+
+`/buildmax:build` splits an approved spec into a few tickets and shows them, each with its size and the reason. A script checks that no criterion is lost, and marks a ticket with a Critical criterion as large whatever the model says. A ticket can then start in its own branch and folder, with its packages installed. The helpers that do the work come later. This is phase 7 of the buildmax v0.1.0 plan.
+
+Spec: buildmax-v0.1.0 (.nxtup/in progress/buildmax-v0.1.0.md)
+
+- `skills/build/SKILL.md`: Added the skill that splits the spec, shows the tickets and stops there
+- `src/buildmax/build.py`: Added the checks of a split, the size of a ticket with its reason, and the list for the user
+  - a ticket starts from the newest feature branch, in a folder beside the project, and waits for the tickets it depends on
+  - an interrupted start goes on, and a branch or folder that may hold work is never replaced
+  - a build is also refused while the project's own check settings are not committed
+- `src/buildmax/spec.py`: Changed the search for a branch's folder into a shared function
+- `tests/test_build.py`: Added tests of the split, the folders and the installs
+- `tests/conftest.py`, `tests/test_checks.py`: Changed their preparation to fit
+- Follow-up: the files behind critical journeys, API contracts and stored data are not recorded yet (phase 11)
+- Follow-up: nothing removes the folder of a finished ticket yet
+- Follow-up: installs with yarn and bun have not been tried for real
+
 ### [9] — Write a spec with the user, and build only what they approved
 
 `/buildmax:spec` turns an idea into a short spec and checks it for gaps. Only the user can approve it, with `/buildmax:approve`, and a build does not start before that. When an approved spec changes, the user approves only what changed. This is phase 6 of the buildmax v0.1.0 plan.

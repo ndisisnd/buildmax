@@ -74,11 +74,23 @@ def place(folder):
 
 def spec_path(common_dir, feature):
     """Return the path of the spec in the worktree that has the feature's branch."""
+    found = worktrees(common_dir).get(feature)
+    if not found:
+        raise StateError(
+            f"The branch {feature} is not in use now. Run `git switch {feature}` first."
+        )
+    return os.path.join(found[0][len("worktree ") :], SPECS, f"{feature}.md")
+
+
+def worktrees(common_dir):
+    """Return by branch what git says about its worktree. The first line names the folder."""
+    found = {}
     for entry in git(common_dir, "worktree", "list", "--porcelain").stdout.decode().split("\n\n"):
         lines = entry.split("\n")
-        if f"branch refs/heads/{feature}" in lines:
-            return os.path.join(lines[0][len("worktree ") :], SPECS, f"{feature}.md")
-    raise StateError(f"The branch {feature} is not in use now. Run `git switch {feature}` first.")
+        for line in lines:
+            if line.startswith("branch refs/heads/"):
+                found[line[len("branch refs/heads/") :]] = lines
+    return found
 
 
 def check(common_dir, feature):

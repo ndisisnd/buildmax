@@ -7,7 +7,7 @@ import shutil
 import pytest
 from conftest import STAND_IN, Programs
 
-from buildmax import build, checks, log, results, state
+from buildmax import checks, log, results, state
 
 RUFF = "r=0; uv run ruff check {file} || r=1; uv run ruff format --check {file} || r=1; exit $r"
 NOTE_FOLDER = 'echo "$PWD" >> "$0.calls"\n'
@@ -51,12 +51,11 @@ def project(repo, tmp_path, monkeypatch, capfd):
 
 def ticket(project, tmp_path):
     """Open a build with ticket T1 in its own worktree, and return that folder."""
-    folder = project.repo.worktree(tmp_path / "ticket", "ticket")
     state.create(project.repo.common_dir, "feature")
     with state.change(project.repo.common_dir, "feature") as current:
-        current.update(step="build", tickets={"T1": {"status": "todo"}})
-    build.start_ticket(project.repo.common_dir, "feature", "T1", "ticket")
-    return folder
+        building = {"status": "building", "branch": "ticket", "base": "abc"}
+        current.update(step="build", tickets={"T1": building})
+    return project.repo.worktree(tmp_path / "ticket", "ticket")
 
 
 # The tools of the project

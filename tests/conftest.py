@@ -88,10 +88,10 @@ class Repo:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
 
-    def approved_spec(self):
+    def approved_spec(self, text=SPEC):
         """Open the feature of this branch, with a spec that is approved and committed."""
         state.create(self.common_dir, "feature")
-        self.write_spec()
+        self.write_spec(text)
         approve.approve(self.common_dir, "feature")
         self.git("add", "docs")
         self.git("commit", "-q", "-m", "spec")
