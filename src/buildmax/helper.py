@@ -46,7 +46,8 @@ RULES = """Rules
 - Remove code that your change leaves unused.
 - Do not commit in another way, and leave CHANGELOG.md and the spec alone.
 - When the spec is wrong or misses something that you need, stop, and report what."""
-REPAIR = """A reviewer found these in the finished feature. Change only what these findings name, and give a test of the reviewer a place and a name that fit the project. Remove code that is not needed together with its tests."""
+REPAIR = """These were found in the finished feature. Change only what these findings name, and give a test of the reviewer a place and a name that fit the project. Remove code that is not needed together with its tests."""
+REPORTED = """The user found this at the preview, where the tests had passed. So first write a test that fails for it, with the ID of its criterion in the name, and run it with `test`. Only looks and wording go without."""
 RED = "{command} red {where}"
 TESTS = (
     (
@@ -71,6 +72,11 @@ JUDGE_TESTS = (
         "Finish the ticket. When this names a problem, stop, and report it:\n"
         "   {command} finish {where}\n\n{changed}"
     ),
+)
+MORE_TESTS = (
+    "This ticket turned out to be large, and its code is written. Read its tests: {tests}. Add a "
+    "test only for what can break there and none of them shows, with the ID of its criterion in the "
+    "name. Add none that proves the same again, and write no other code."
 )
 CODE = (
     "Write the code.",
@@ -147,14 +153,7 @@ class Work:
         return build.unproven(self.ticket, self.criteria)
 
     def read(self, file):
-        """Return the text of a file in the folder, empty when it is not there."""
-        try:
-            with open(
-                os.path.join(self.folder, file), encoding="utf-8", errors="replace"
-            ) as opened:
-                return opened.read()
-        except FileNotFoundError:
-            return ""
+        return read(self.folder, file)
 
     def changed_files(self):
         return sorted(run_tests.changed_files(self.folder, self.since))
@@ -182,6 +181,15 @@ class Work:
         return "\n".join(difflib.unified_diff(before, now, f"{file} before", file, lineterm=""))
 
 
+def read(folder, file):
+    """Return the text of a file, empty when it is not there."""
+    try:
+        with open(os.path.join(folder, file), encoding="utf-8", errors="replace") as opened:
+            return opened.read()
+    except FileNotFoundError:
+        return ""
+
+
 def brief(work):
     """Return all that a helper needs to know."""
     found = spec.check(work.common_dir, work.feature)
@@ -200,7 +208,7 @@ def brief(work):
     if not work.large:
         steps = (*(TESTS if work.unproven() else ()), *CODE)
     elif work.turn == "judge":
-        steps = JUDGE_TESTS
+        steps = (MORE_TESTS, *JUDGE_TESTS[1:]) if work.ticket.get("late") else JUDGE_TESTS
     elif not work.turn:
         steps = (*TESTS, "Stop, and report. Another helper writes the code.")
     else:
@@ -216,6 +224,7 @@ def brief(work):
             "Criteria (ID | severity | text | test level)",
             *(f"- {name} | {text}" for name, text in work.criteria.items()),
             *((REPAIR,) if work.findings else ()),
+            *((REPORTED,) if any(name.startswith("TRY") for name in work.findings) else ()),
             *(
                 f"\nThe reviewer's test for {name}, which fails now:\n{finding['test']}"
                 for name, finding in work.findings.items()
@@ -263,8 +272,8 @@ def red(work, why=""):
     judges = work.turn == "judge"
     if changed and work.turn and not judges:
         _dispute(work)
-    if changed and judges and not why.strip():
-        raise StateError("Say on stdin why the tests changed, as in your ticket.")
+    if (changed or work.ticket.get("late")) and judges and not why.strip():
+        raise StateError("Say on stdin what changed in the tests and why, as in your ticket.")
     files = [file for file in work.changed_files() if TEST_FILE.search(file)]
     checks.tidy(work.folder, files)
     found = run_tests.run_files(work.folder, files)
@@ -282,7 +291,7 @@ def red(work, why=""):
         for test, reason in found.items()
         if not reason
         and (
-            any(_carries(names[test], name) for name in unproven)
+            any(carries(names[test], name) for name in unproven)
             or (not _has_id(names[test]) and any(run_tests.is_in(test, file) for file in new))
         )
     ]
@@ -295,12 +304,12 @@ def red(work, why=""):
     text = "\n".join(names[test] for test in failed)
     if any(test[1] in ("loading", test[0]) for test in failed):  # Its tests have no names yet.
         text += "".join(map(work.read, files))
-    proven = {name: work.criteria[name] for name in unproven if _carries(text, name)}
+    proven = {name: work.criteria[name] for name in unproven if carries(text, name)}
     work.save(red={**work.ticket.get("red", {}), **proven}, tests=work.hashes(files))
     if judges:
-        work.save(turn="code")
-        if changed:
-            work.note_change(changed, why.strip())
+        if changed or work.ticket.get("late"):
+            work.note_change(changed or files, why.strip())
+        work.save(turn="code", late=False)
     lines = [f"- {names[test]}: {_reason(reason)}" for test, reason in failed.items()]
     if lines:
         lines.insert(
@@ -318,7 +327,7 @@ def red(work, why=""):
     return "\n".join(lines or ["Every criterion has its test. Go on."])
 
 
-def _carries(text, criterion):
+def carries(text, criterion):
     """Return whether a test's name holds the ID, also as test_csv_1_1_name."""
     return re.search(re.sub(r"\W", r"[\\W_]", criterion) + r"(?!\d)", text, re.IGNORECASE)
 
@@ -343,8 +352,8 @@ def finish(work, message):
     changed = work.changed_tests()
     if work.large and changed:
         _dispute(work)
-    if work.large and not work.turn:
-        raise StateError("Stop, and report. Another helper writes the code of this ticket.")
+    if work.large and (not work.turn or work.ticket.get("late")):
+        raise StateError("Stop, and report. Another helper goes on with this ticket.")
     if not work.whole:
         _undo_own_commits(work)
     message, files, own = _own_files(work, message)
@@ -364,6 +373,8 @@ def finish(work, message):
     checks.tidy(work.folder, set(files) & set(own) if work.whole else files)
     _test(work)
     _commit(work, message, own)
+    if not work.whole and not work.large:
+        _check_size(work)
     while not work.whole and not _merge(work):
         _take_in_others(work)
         _test(work)
@@ -371,6 +382,8 @@ def finish(work, message):
     lines = count_lines(work)
     with change(work.common_dir, work.feature) as current:
         build.finish_ticket(current, work.id, work.criteria)
+        commits = (work.since, work.ticket["commit"])
+        build.note_affected(work.common_dir, current, commits, work.criteria)
     if changed:
         work.note_change(changed, "The helper of this small ticket changed it with the code.")
     done = ", ".join(work.criteria)
@@ -381,6 +394,19 @@ def finish(work, message):
         f"Finished: {done} are on the branch {work.feature}. Code +{lines['added']} "
         f"-{lines['removed']}, tests +{lines['tests_added']} -{lines['tests_removed']}."
     )
+
+
+def _check_size(work):
+    """Stop the merge when a small ticket changed what makes one large. Its tests get another look."""
+    risky = state.load(work.common_dir)[work.feature].get("risky", [])
+    hit = [file for file in work.changed_files() if file in risky]
+    if hit:
+        reason = f"It changed {', '.join(hit)}, which much depends on."
+        work.save(size="large", reason=reason, turn="judge", late=True)
+        raise StateError(
+            f"{reason} So this ticket is large now. Your work is committed. Stop, and report this. "
+            "Another helper strengthens the tests before the merge."
+        )
 
 
 def _own_files(work, message):
@@ -520,11 +546,11 @@ def new_packages(work, files):
         if name not in ("package.json", "pyproject.toml", "requirements.txt"):
             continue
         before = scans.git(work.folder, "show", f"{work.since}:{file}").stdout.decode()
-        added += sorted(_packages(name, work.read(file)) - _packages(name, before))
+        added += sorted(packages(name, work.read(file)) - packages(name, before))
     return added
 
 
-def _packages(name, text):
+def packages(name, text):
     if name != "package.json":
         return set(REQUIREMENT.findall(text))
     lists = json.loads(text or "{}")

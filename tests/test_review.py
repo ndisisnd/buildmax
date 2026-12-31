@@ -5,7 +5,7 @@ import re
 import pytest
 from conftest import ALL, SMALL, planned
 
-from buildmax import build, decide, helper, log, review, state
+from buildmax import build, decide, helper, log, preview, review, state
 from buildmax.state import StateError
 
 OLD = "def old_total(items):\n    return sum(items)\n\n\ndef show():\n    return old_total([1])\n"
@@ -72,7 +72,9 @@ class Feature:
 
 
 @pytest.fixture
-def feature(opened, repo):
+def feature(opened, repo, monkeypatch):
+    # What comes after the review is in test_preview.py.
+    monkeypatch.setattr(preview, "after_review", lambda *given: "\n".join(given[2]))
     (repo.folder / "shop.py").write_text(OLD)
     (repo.folder / "other.py").write_text("import json\n\nVALUE = 1\n")
     repo.git("add", ".")

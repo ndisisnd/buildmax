@@ -69,7 +69,7 @@ def test_a_large_ticket_has_one_helper_for_the_tests_and_one_for_the_code(opened
     assert "Write the code." not in again
     build_.write({"test_lines.py": TESTS + "\n"})
     build_.red()
-    with pytest.raises(StateError, match="Another helper writes the code"):
+    with pytest.raises(StateError, match="Another helper goes on"):
         build_.finish()
     assert " code T1 feature" in build.next_steps(*build_.where)
     second = helper.take_over(build_.work())
@@ -223,7 +223,7 @@ def test_a_new_package_needs_a_reason(proven):
 def test_new_packages_of_a_web_project_are_found():
     before = '{"dependencies": {"react": "1"}}'
     after = '{"dependencies": {"react": "2"}, "devDependencies": {"@x/y": "1"}}'
-    found = [helper._packages("package.json", text) for text in (before, after)]
+    found = [helper.packages("package.json", text) for text in (before, after)]
     assert found[1] - found[0] == {"@x/y"}
 
 
@@ -287,6 +287,43 @@ def test_the_turn_to_judge_ends_when_the_tests_are_recorded(large):
     large.write({"test_lines.py": LOOSE})
     with pytest.raises(StateError, match="test helper"):
         large.red()
+
+
+def test_a_small_ticket_that_changes_a_risky_file_gets_stronger_tests_before_the_merge(opened):
+    small = opened()
+    with state.change(*small.where) as current:
+        current["risky"] = ["csv_file.py"]
+    small.write({"test_lines.py": TESTS})
+    small.red()
+    small.write({"csv_file.py": CODE})
+    with pytest.raises(StateError, match=r"large now.*Another helper"):
+        small.finish()
+    assert (small.ticket()["size"], small.ticket()["status"]) == ("large", "building")
+
+    assert " brief T1 feature" in build.next_steps(*small.where)
+    shown = helper.brief(small.work())
+    assert "Add a test only for what can break there" in shown
+    assert "You decide" not in shown
+    with pytest.raises(StateError, match="Another helper"):  # Not without the second helper.
+        small.finish(message="")
+    with pytest.raises(StateError, match="Say on stdin"):
+        small.red()
+    small.write({"test_lines.py": TESTS + "\ndef test_csv_1_1_b(): assert lines([]) == ''\n"})
+    small.red(why="An empty month was not tested.")
+    assert small.finish(message="").startswith("Finished")
+    assert "T1: test_lines.py. An empty month" in build.next_steps(*small.where)
+
+
+def test_the_folder_of_a_merged_ticket_goes_unless_it_holds_other_work(opened):
+    build_ = opened(tickets=[planned("CSV-1.1"), planned("CSV-1.2", "CSV-1.3")])
+    folders = [build.ticket_folder(build_.repo.common_dir, f"feature-{id}") for id in ("T1", "T2")]
+    Path(folders[1], "notes.txt").write_text("mine")
+    with state.change(*build_.where) as current:
+        for id in ("T1", "T2"):
+            build.finish_ticket(current, id)
+    build.next_steps(*build_.where)
+    assert [os.path.exists(folder) for folder in folders] == [False, True]
+    assert build.branch_exists(build_.repo.common_dir, "feature-T1")
 
 
 def test_a_criterion_that_changed_brings_the_test_helper_back(large):

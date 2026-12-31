@@ -17,7 +17,7 @@ from threading import Lock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from buildmax import log, results, spec, state
-from buildmax.scans import git
+from buildmax.scans import NotRunError, call, git
 from buildmax.state import StateError, change
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -43,8 +43,11 @@ INSTALLS = {
 }
 
 
-def start_build(common_dir, feature, split):
-    """Record the tickets that the approved spec was split into, or without a split, one for all."""
+def start_build(common_dir, feature, split, files=()):
+    """Record the tickets that the approved spec was split into, or without a split, one for all.
+
+    `files` are the ones behind critical journeys, API contracts and stored data.
+    """
     with change(common_dir, feature) as current:
         if current["step"] != "spec":
             raise StateError(f"A build starts from the spec step, not from {current['step']}.")
@@ -61,7 +64,7 @@ def start_build(common_dir, feature, split):
         if problems:
             raise StateError("\n- ".join(["The split has problems. Repair them:", *problems]))
         current["step"] = "build"
-        current["tickets"] = tickets
+        current.update(tickets=tickets, risky=list(files))
     log.add(common_dir, feature, "split spec", "passed", show(tickets))
 
 
@@ -86,13 +89,7 @@ def to_build(current, parts=None):
 def _whole(common_dir, feature, left):
     """Return the one ticket of a build with tickets off. Its folder is the project itself."""
     folder = ticket_folder(common_dir, feature)
-    others = git(folder, "status", "--porcelain").stdout.decode().splitlines()
-    if others:
-        names = ", ".join(line[3:] for line in others)
-        raise StateError(
-            "The helpers work in this folder, and the tests run on all that is in it. "
-            f"Commit these files or move them away first: {names}"
-        )
+    refuse_uncommitted(folder)
     return {
         "status": "building",
         "title": "The whole feature",
@@ -104,6 +101,16 @@ def _whole(common_dir, feature, left):
         "base": _git(folder, "rev-parse", "HEAD").stdout.strip(),
         "started": time.time(),
     }
+
+
+def refuse_uncommitted(folder):
+    others = git(folder, "status", "--porcelain").stdout.decode().splitlines()
+    if others:
+        names = ", ".join(line[3:] for line in others)
+        raise StateError(
+            "buildmax works in this folder, and the tests run on all that is in it. "
+            f"Commit these files or move them away first: {names}"
+        )
 
 
 def check_spec(common_dir, feature):
@@ -193,9 +200,13 @@ def show(tickets):
     return "\n".join(lines)
 
 
-def next_steps(common_dir, feature):
-    """Start every ticket that can start, and return what the main thread does next."""
+def next_steps(common_dir, feature, guide=None):
+    """Start every ticket that can start, and return what the main thread does next.
+
+    `guide` is the text of the user's testing guide, when the main thread has just written it.
+    """
     waiting = resume(common_dir, feature)
+    _remove_folders(common_dir, feature)
     current = state.load(common_dir)[feature]
     tickets = current["tickets"]
 
@@ -246,10 +257,10 @@ def next_steps(common_dir, feature):
         )
     if missing or waiting:
         return "\n".join(lines)
-    return _review(common_dir, feature, current, lines)
+    return _review(common_dir, feature, current, lines, guide)
 
 
-def _review(common_dir, feature, current, lines):
+def _review(common_dir, feature, current, lines, guide):
     """Return what comes after the last ticket: a review, a repair, the user's choice, or the end."""
     review = current.get("review", {"rounds": 0, "findings": {}})
     findings, last = review["findings"], review["rounds"] >= ROUNDS
@@ -266,12 +277,9 @@ def _review(common_dir, feature, current, lines):
             f"\n`/buildmax:retry {still_open[0]}` has it repaired, and `/buildmax:cancel "
             f"{still_open[-1]} <reason>` accepts it as it is."
         )
-    # Documents do not make a review outdated.
-    places = ("--", ":!docs", ":!*README.md", ":!*CHANGELOG.md")
     newer = ["all"]
     if "commit" in review:
-        changes = ("diff", "--name-only", review["commit"], _ref(feature))
-        newer = _git(common_dir, *changes, *places).stdout.split("\n")[:-1]
+        newer = changed_code(common_dir, review["commit"], _ref(feature))
     if newer and not last:
         return "\n".join(lines) + (
             f"\nAll is built. Round {review['rounds'] + 1} of the review: start the agent "
@@ -284,19 +292,35 @@ def _review(common_dir, feature, current, lines):
         return f"accepted because {found['accepted']}" if "accepted" in found else "repaired"
 
     lines += [f"- {id} | {text}" for id, text in current["approved"].items() if "." in id]
-    lines.append("The review found:" if findings else "The review found nothing.")
+    lines.append("Found after the build:" if findings else "The review found nothing.")
     lines += [
         f"- {id}, {end(found)}: {found['text'].rpartition(' | ')[0]}"
         for id, found in findings.items()
     ]
     if newer:
         lines.append(f"Changed after round two, tested, and not reviewed again: {', '.join(newer)}")
-    lines.append(
-        "The build is finished. From the lines above alone, tell the user in plain English what was "
-        "built, by criterion, which tests changed and why, what the review found, and what was "
-        "repaired. Then stop. The preview comes in a later version."
-    )
-    return "\n".join(lines)
+    from buildmax import preview  # noqa: PLC0415 - it uses this module.
+
+    return preview.after_review(common_dir, feature, lines, guide)
+
+
+def changed_code(common_dir, commit, other):
+    """Return the files that differ between two commits, without documents."""
+    places = ("--", ":!docs", ":!*README.md", ":!*CHANGELOG.md")
+    return _git(common_dir, "diff", "--name-only", commit, other, *places).stdout.splitlines()
+
+
+def note_affected(common_dir, current, commit, criteria):
+    """Keep which criteria this work can affect, so that only their steps are checked again.
+
+    When that is not known, `reached` stays behind, and every step is checked again.
+    """
+    preview = current.get("preview")
+    findings = current.get("review", {}).get("findings", {})
+    names = [findings.get(id, {"criteria": [id]}).get("criteria") for id in criteria]
+    if preview and all(names) and not changed_code(common_dir, preview["reached"], commit[0]):
+        affected = [*preview["affected"], *(name for each in names for name in each)]
+        preview.update(reached=commit[1], affected=affected)
 
 
 def _add_repair(common_dir, feature, findings):
@@ -305,11 +329,11 @@ def _add_repair(common_dir, feature, findings):
         tickets = current["tickets"]
         ticket = {
             "status": "todo",
-            "title": "Repairs after the review",
+            "title": "Repairs",
             "criteria": findings,
             "after": [],
             "size": "small",
-            "reason": "It changes only what the review found.",
+            "reason": "It changes only what was found after the build.",
         }
         if all(other.get("branch") == feature for other in tickets.values()):
             base = _git(common_dir, "rev-parse", _ref(feature)).stdout.strip()
@@ -325,6 +349,16 @@ def start_ticket(common_dir, feature, ticket_id):
         return folder
     where = (common_dir, feature, ticket_id)
     return logged(*where, "start ticket", _start, *where, branch)
+
+
+def _remove_folders(common_dir, feature):
+    """Remove the folder of each merged ticket. Its branch stays, and so does work in the folder."""
+    for ticket in state.load(common_dir)[feature]["tickets"].values():
+        branch = ticket.get("branch")
+        if ticket["status"] == "done" and branch and branch != feature:
+            folder = ticket_folder(common_dir, branch)
+            if os.path.isdir(folder):
+                _git(common_dir, "worktree", "remove", folder)  # Git refuses when it is not clean.
 
 
 def ticket_folder(common_dir, branch):
@@ -411,15 +445,7 @@ def installs(folder):
 
 def install(folder, lock, command):
     try:
-        result = subprocess.run(
-            command.split(),
-            cwd=folder,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            check=False,
-            text=True,
-        )
+        result = call(command.split(), folder)
         failed, output = result.returncode, result.stdout
     except OSError as error:
         failed, output = True, str(error)
@@ -525,30 +551,35 @@ def _git(folder, *args):
     return subprocess.run(["git", "-C", folder, *args], check=False, capture_output=True, text=True)
 
 
-def _read(text):
-    """Return the tickets from text like the example in the skill.
+def read_blocks(text, lists):
+    """Return the blocks of lines such as `title: words` as dicts. These `lists` have several words.
 
     It is not JSON, because Claude Code refuses a command with a brace before a quote.
     """
-    tickets = []
+    blocks = []
     for block in re.split(r"\n\s*\n", text.strip()):
         try:
-            ticket = {"after": "", **dict(line.split(": ", 1) for line in block.split("\n"))}
+            found = dict(line.split(": ", 1) for line in block.split("\n"))
         except ValueError:
             raise StateError(f"This is not in the format of the example:\n{block}") from None
-        for key in ("criteria", "after"):
-            ticket[key] = re.findall(r"[^\s,]+", ticket.get(key, ""))
-        tickets.append(ticket)
-    return tickets
+        for key in lists:
+            found[key] = re.findall(r"[^\s,]+", found.get(key, ""))
+        blocks.append(found)
+    return blocks
 
 
 def main(action, name=""):
-    """Run `check [FEATURE] [with | no tickets]`, `split FEATURE` with tickets on stdin, or `start`."""
+    """Run `check [FEATURE] [with | no tickets]` or `start FEATURE`, or one that reads from stdin:
+
+    `split` the tickets, `steps` the user's testing guide, or `wrong` what the user found.
+    """
     common_dir, branch = spec.place(os.getcwd())
     said = re.search(r"\b(with|no) tickets\b", name)
     feature = state.find(common_dir, branch, name.replace(said[0] if said else "", "").strip())
     if action == "split":
-        start_build(common_dir, feature, _read(sys.stdin.read()))
+        blocks = read_blocks(sys.stdin.read(), ("criteria", "after", "files"))
+        files = [file for block in blocks for file in block["files"]]
+        start_build(common_dir, feature, [each for each in blocks if "title" in each], files)
     elif action == "check" and state.load(common_dir)[feature]["step"] == "spec":
         found = check_spec(common_dir, feature)
         left = to_build(state.load(common_dir)[feature], found.parts)
@@ -559,15 +590,22 @@ def main(action, name=""):
             print(f"The spec: {found.path}\nLeft to build: {', '.join(left)}\n\n{steps}")
             return
         start_build(common_dir, feature, None)
+    if action == "wrong":
+        from buildmax import preview  # noqa: PLC0415 - it uses this module.
+
+        print(preview.take_trouble(common_dir, feature, sys.stdin.read()))
+        return
     tickets = state.load(common_dir)[feature]["tickets"]
-    if action != "start" and any(ticket.get("branch") != feature for ticket in tickets.values()):
+    if action in ("check", "split") and any(
+        ticket.get("branch") != feature for ticket in tickets.values()
+    ):
         print(f"The tickets of {feature}:\n\n{show(tickets)}\n\nNext: {SCRIPT} start {feature}")
     else:
-        print(next_steps(common_dir, feature))
+        print(next_steps(common_dir, feature, sys.stdin.read() if action == "steps" else None))
 
 
 if __name__ == "__main__":
     try:
         main(*sys.argv[1:])
-    except StateError as reason:
+    except (StateError, NotRunError) as reason:
         print(reason)

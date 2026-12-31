@@ -15,7 +15,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from buildmax import build, log, spec, state
+from buildmax import build, log, show, spec, state
 from buildmax.state import StateError, change
 
 
@@ -34,6 +34,8 @@ def cancel(common_dir, feature, ticket_id):
             current.update(step="spec", tickets={})
         branches = [tickets[id]["branch"] for id in hit if tickets[id].get("branch")]
         left = build.to_build(current, current["approved"])
+    if not ticket_id:
+        show.close(common_dir, feature)
     shown = [f"Cancelled {f'ticket {ticket_id}' if ticket_id else 'the build'} of {feature}."]
     if branches:
         shown.append(f"Its work stays as it is, also what is not committed: {', '.join(branches)}.")
@@ -86,13 +88,15 @@ def main(action, text):
     try:
         common_dir, branch = spec.place(os.getcwd())
         found = re.match(
-            r"\s*([TR]\d+\b|REV-\d+\.\d+)?\s*(\S*)\s*(.*)", text, re.IGNORECASE | re.DOTALL
+            r"\s*([TR]\d+\b|(?:REV|ACC|TRY)-\d+\.\d+)?\s*(\S*)\s*(.*)",
+            text,
+            re.IGNORECASE | re.DOTALL,
         )
         ticket_id, name, rest = (found[1] or "").upper(), found[2], found[3].strip()
         if name not in state.load(common_dir):
             name, rest = "", f"{name} {rest}".strip()
         feature = state.find(common_dir, branch, name)
-        if ticket_id.startswith("REV"):
+        if "-" in ticket_id:
             print(judge(common_dir, feature, ticket_id, rest, accept=action == "cancel"))
         elif action == "retry":
             print(retry(common_dir, feature, ticket_id, rest))

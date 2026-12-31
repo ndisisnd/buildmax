@@ -8,6 +8,7 @@ Tickets are on. Split what is left to build into tickets. Read the spec and the 
   - `api`: it adds or changes an API contract that other code relies on
   - `journey`: it changes code behind a journey that a spec in the project calls critical
   - `none`
+- `files` stands alone at the end, and names the files behind critical journeys, API contracts and stored data in this project. Leave it out when there are none.
 - `why` is one sentence for a product owner that says why the rule fits, or why the ticket is small. The script itself looks at Critical criteria and at the Journey line of the spec.
 
 Record the split:
@@ -23,6 +24,8 @@ criteria: CSV-1.2, CSV-1.3
 after: T1
 rule: none
 why: It changes the text of one file.
+
+files: src/api/routes.py, src/db/schema.py
 EOF
 
 Repair what it names. Then show the user the list that it prints, as it is. They approved the spec, so do not ask them to approve the tickets. Go on at once with `start`.

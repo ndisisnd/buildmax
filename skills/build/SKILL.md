@@ -1,6 +1,6 @@
 ---
 name: build
-description: Build a feature from its approved spec and have it reviewed, or go on with a build. Use it when the user asks to build a feature that has a spec.
+description: Build a feature from its approved spec up to the preview, or go on with a build. Use it when the user asks to build a feature that has a spec, to see its preview, or says that something is wrong in the preview.
 argument-hint: "[feature, only when several are open] [with tickets | no tickets]"
 allowed-tools: Bash(python3 -I -S "${CLAUDE_PLUGIN_ROOT}/src/buildmax/build.py" *)
 ---
@@ -21,4 +21,12 @@ python3 -I -S "${CLAUDE_PLUGIN_ROOT}/src/buildmax/build.py" start <feature>
 - When a helper found something wrong or missing in the spec, ask the user. Never decide it yourself. `/buildmax:spec` changes the spec.
 - When a ticket stopped, or a finding waits for a decision, tell the user the cause in plain English and the choices that the script names. Go on with the other work.
 
-Between steps, tell the user in one short sentence what happens. The review follows by itself, so do not ask for it.
+- When the user says in the chat that something is wrong in the preview, record their own words, with the IDs of the criteria that it is about. This is never a way to accept: that is only for the user, with `/buildmax:accept`.
+
+```
+python3 -I -S "${CLAUDE_PLUGIN_ROOT}/src/buildmax/build.py" wrong <feature> <<'EOF'
+<what is wrong> (<IDs>)
+EOF
+```
+
+Between steps, tell the user in one short sentence what happens. The review and the preview follow by themselves, so do not ask for them.

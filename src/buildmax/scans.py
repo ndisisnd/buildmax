@@ -27,6 +27,14 @@ def git(root, *args):
     return subprocess.run(["git", *args], cwd=root, check=False, capture_output=True)
 
 
+def call(command, folder, env=None, **more):
+    """Run a program that can ask nothing, and return its result. `stdout` has all that it said."""
+    said = {"stdout": subprocess.PIPE, "stderr": subprocess.STDOUT, "text": True, **more}
+    return subprocess.run(
+        command, cwd=folder, env=env, stdin=subprocess.DEVNULL, check=False, **said
+    )
+
+
 def staged_secrets(root):
     """Return the rule, file, line and fingerprint of each secret in the staged changes."""
     try:

@@ -4,6 +4,23 @@ All notable changes to this project will be documented here.
 
 ## 2027-01-01
 
+### [15] — Preview a feature with a testing guide
+
+After the review, buildmax runs the tests that prove the spec, and opens the finished feature for the user to try. The page holds a small testing guide: steps to check by hand, each with pass, fail and a comment, and a button that copies the results. Pasting them into Claude Code accepts the feature, or sends what failed back to be repaired. A project that is connected to Vercel or Cloudflare gets its preview online there, any other on the user's computer. This is phase 11 of the buildmax v0.1.0 plan.
+
+Spec: buildmax-v0.1.0 (.nxtup/in progress/buildmax-v0.1.0.md)
+
+- `src/buildmax/criteria.py`: Added the acceptance tests, which reuse the tests with the spec's IDs
+- `src/buildmax/preview.py`: Added the steps of the guide, and what follows from the user's results
+- `src/buildmax/show.py`: Added the throwaway copy that is previewed, on this computer or online
+- `src/buildmax/hosts.py`: Added previews on Vercel and Cloudflare, apart from the live version
+- `src/buildmax/guide.js`: Added the panel, which is only ever in the throwaway copy
+- `src/buildmax/accept.py`, `skills/accept/SKILL.md`, `hooks/hooks.json`: Added the way to hand in the results, which only the user can use
+- `src/buildmax/build.py`, `helper.py`, `skills/build/`: Changed to go on to the preview, to repair what the user reports, and with tickets on, to check a ticket's size against what it really changed and to remove merged folders
+- `src/buildmax/run_tests.py`, `scans.py`, `checks.py`, `decide.py`, `state.py`: Changed to share code, to run tests by name, and to store the preview
+- `tests/test_preview.py`, `test_helper.py`, `test_review.py`, `test_run_tests.py`: Added tests of these
+- Follow-up: no real upload to Vercel or Cloudflare has been tried
+
 ### [14] — Review a finished feature, and build without tickets by default
 
 When everything is built, a separate reviewer looks at the whole change by itself. It reports only Critical or Major problems, and a script refuses each finding without proof. A helper repairs what was found, and after two rounds the user decides about what is still open. Tickets are now off unless the user turns them on, because a small feature is built faster without them. This is phase 10 of the buildmax v0.1.0 plan.

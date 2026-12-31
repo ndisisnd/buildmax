@@ -1,5 +1,17 @@
 {
   "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3",
+            "args": ["-I", "-S", "${CLAUDE_PLUGIN_ROOT}/src/buildmax/accept.py"],
+            "timeout": 30
+          }
+        ]
+      }
+    ],
     "PermissionRequest": [
       {
         "matcher": "Read|Write|Edit|NotebookEdit|Bash",

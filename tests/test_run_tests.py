@@ -231,6 +231,13 @@ def test_a_part_of_the_tests_runs_without_the_coverage_target(shop):
     assert "-n auto" in full
 
 
+def test_only_the_tests_with_certain_names_run(shop):
+    shop.write({"tests/test_ids.py": "def test_csv_1_1(): pass\ndef test_other(): assert 0\n"})
+    files = ["tests/test_ids.py"]
+    found = run_tests.run_files(str(shop.repo.folder), files, r"[Cc][Ss][Vv][\W_]\d+[\W_]\d")
+    assert found == {("tests.test_ids", "test_csv_1_1"): None}
+
+
 def test_a_file_that_git_ignores_is_named_when_a_test_fails_in_a_ticket(shop, tmp_path):
     shop.write({".env": "KEY=hunter2\n"})
     ticket = shop.repo.worktree(tmp_path / "ticket", "ticket")

@@ -17,7 +17,17 @@
             "rounds": <finished ones>, "commit": <the one that the last round looked at>,
             "findings": {<id>: {
                 "text": ..., "test": <the reviewer's, which failed>,
-                "fix": <the user asked for it after round two>, "accepted": <why>}}}}}
+                "criteria": <of a failed acceptance test ACC-1.1, or failed step TRY-1.1>,
+                "fix": <it is repaired also after round two>, "accepted": <why>}}},
+        "risky": [<files behind critical journeys, API contracts and stored data>],
+        "preview": {
+            "commit": ..., "number": ..., "url": ...,
+            "folder": <the throwaway copy on this computer>,
+            "process": [<number>, <when it started>] | None,
+            "covers": {<criterion>: <its text>}, "tested": [<what only tests show>],
+            "steps": [{"do", "see", "covers", "mark": "passed" | "failed" | None, "comment"}],
+            "outcome": "accepted" | "failed" | None,  # What the user said.
+            "affected": [<criteria that changed since>], "reached": <by this commit>}}}
 
 Each open feature has its own entry. An older copy of this code can read the file too (see prek.py),
 so a new key is fine, and a new step or status is not.

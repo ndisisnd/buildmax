@@ -139,17 +139,9 @@ def _quietly(command, part, root, files):
     """Run a tool on these files, and return what it says when it is not content."""
     if not command:
         return ""
-    result = subprocess.run(  # noqa: S602 - the commands that cook records are shell text.
-        _fill(command, files),
-        shell=True,
-        cwd=os.path.join(root, part["root"]),
-        env=environment(part, root),
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        check=False,
-        text=True,
-    )
+    folder = os.path.join(root, part["root"])
+    # The commands that cook records are shell text.
+    result = scans.call(_fill(command, files), folder, environment(part, root), shell=True)  # noqa: S604
     return result.stdout.strip() if result.returncode else ""
 
 

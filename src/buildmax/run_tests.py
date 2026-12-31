@@ -42,7 +42,8 @@ NAMED = re.compile(r"""["']([\w.:/-]*[./][\w.:/-]*)["']""")
 # pytest loads this from a temporary folder. The other way round, a test that needs what an earlier
 # one left behind fails, and is found without an extra run.
 PLUGIN = """
-ENDS, TESTS, REVERSE = {!r}, {!r}, {!r}
+import re
+ENDS, TESTS, REVERSE, NAMES = {!r}, {!r}, {!r}, {!r}
 
 def pytest_ignore_collect(collection_path):
     if ENDS is not None and collection_path.is_file():
@@ -51,6 +52,8 @@ def pytest_ignore_collect(collection_path):
 def pytest_collection_modifyitems(items):
     if TESTS:
         items[:] = [item for item in items if key(item.nodeid) in TESTS]
+    if NAMES:
+        items[:] = [item for item in items if re.search(NAMES, item.nodeid)]
     if REVERSE:
         items.reverse()
 
@@ -77,7 +80,7 @@ def run_tests(root, since=None):
             "This project has no recorded tools, so it is not known how its tests run. "
             "Type /buildmax:setup first, and commit what it adds."
         ) from None
-    files = _files(root, *NEW, "-c")
+    files = tracked(root)
     changed = None
     if since:
         changed = changed_files(root, since)
@@ -99,8 +102,15 @@ def run_tests(root, since=None):
     return passed, "\n".join([*(shown for _, shown in ran if shown), *hints])
 
 
-def run_files(root, files):
+def tracked(root):
+    """Return all files of the project, also new ones, without the documentation."""
+    return _files(root, *NEW, "-c")
+
+
+def run_files(root, files, names=None):
     """Run only the tests in these files, for projects where that is known. Others run them all.
+
+    With the pattern `names`, only the tests run whose name fits it.
 
     Return the reason for each test that failed, and None for each that passed. A file that did
     not load has its own name twice, or the name "loading".
@@ -110,7 +120,7 @@ def run_files(root, files):
         if part["commands"].get("test"):
             suite = Suite(root, part)
             folder = "" if part["root"] == "." else f"{part['root']}/"
-            suite.since = "these files"
+            suite.since, suite.names = "these files", names
             suite.files = [file for file in files if file.startswith(folder)]
             if suite.files:
                 code, tests, output = suite.run()
@@ -266,6 +276,7 @@ class Suite:
         self.since = None  # With a commit, only the related tests run.
         self.unstable = []  # The flaky and dependent tests of the last check, with their kind.
         self.files = None  # For pytest: the only files to look for tests in.
+        self.names = None  # A pattern for the only tests to run.
 
     def is_linked(self, file):
         """Return whether the runner, or `importers`, knows which tests this file can affect."""
@@ -363,6 +374,8 @@ class Suite:
             # The report puts > between the names of a group and its test, where -t has a space.
             names = (_pattern(name).replace(" > ", "( > | )") for _, name in only)
             args += ["-t", f"^({'|'.join(names)})$"]
+        elif self.names:
+            args += ["-t", self.names]
         return args
 
     def _pytest(self, report, again, only):
@@ -389,7 +402,9 @@ class Suite:
                 for steps in names
                 for end in range(1, len(steps) + 1)
             }
-        return PLUGIN.format(None if ends is None else tuple(ends), list(only), not again)
+        return PLUGIN.format(
+            None if ends is None else tuple(ends), list(only), not again, self.names
+        )
 
 
 def _run(command, folder, env, temp):
