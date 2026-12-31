@@ -10,7 +10,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from buildmax import log
+from buildmax import log, tools
 
 START, END = "<!-- buildmax -->", "<!-- /buildmax -->"
 CHANGELOG = "# Changelog\n\nAll notable changes to this project will be documented here.\n"
@@ -40,9 +40,12 @@ def set_up(folder):
     for path, text in writes.items():
         with open(path, "w", encoding="utf-8", newline="") as file:
             file.write(text)
+    added, not_done = tools.add_tools(root)
+    done += added + [f"Not done: {reason}" for reason in not_done]
     branch = _git(folder, "symbolic-ref", "--short", "-q", "HEAD").stdout.strip() or "HEAD"
     common_dir = os.path.join(folder, common_dir)  # git may give it relative to the folder.
-    log.add(common_dir, branch, "setup", "passed", "; ".join(done) or "nothing to change")
+    outcome = "failed" if not_done else "passed"
+    log.add(common_dir, branch, "setup", outcome, "; ".join(done) or "nothing to change")
     return done
 
 

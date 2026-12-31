@@ -4,6 +4,21 @@ All notable changes to this project will be documented here.
 
 ## 2026-12-31
 
+### [7] — Give a project the right tools during setup
+
+`/buildmax:setup` now recognises the language of a project and adds the lint, format and test tools that fit, without replacing the ones that are already there. It also installs the programs for the commit checks and scans when they are missing. This is phase 4 of the buildmax v0.1.0 plan.
+
+Spec: buildmax-v0.1.0 (.nxtup/in progress/buildmax-v0.1.0.md)
+
+- `src/buildmax/tools.py`: Added the tools step, which calls the installed `cook` skill with its Claude Code hooks off
+  - Biome is added as formatter only to web projects that have no formatter
+  - prek, Gitleaks and OSV-Scanner are installed with Homebrew when they are missing
+  - a failed install is undone, so that the next run tries again
+- `src/buildmax/setup_repo.py`: Changed to run the tools step, and to log "failed" when a part is not done
+- `skills/setup/SKILL.md`: Changed to wait when Claude Code moves a long setup to the background
+- `tests/test_setup.py`: Added 17 test cases, with stand-ins for every program that could install something
+- Follow-up: setup with tools was run on real projects as a script, but not yet inside Claude Code; the move to the background is not tested
+
 ### [6] — Read the bundled commit style without asking for permission
 
 Claude Code no longer asks before it reads the commit style that comes with buildmax, so commits follow the real template, also when nobody is there to click. Everything else still needs the usual permission.
