@@ -8,7 +8,7 @@ from buildmax import build, log, scans, setup_repo, spec
 from buildmax.branches import ask_git, commit_all, head_of
 from buildmax.state import StateError, change
 
-ENTRY = """The last checks passed. Now write the changelog entry of the whole feature, which is also the text of its pull request, for a product owner:
+ENTRY = """The last checks passed. Now write the changelog entry of the whole feature, which is also the text of its pull request, for a product owner and without attribution:
 
 {command} <<'EOF'
 <Headline: what people can do now, in at most 80 characters>
@@ -107,5 +107,7 @@ def undo_half(here):
 
 
 def spec_line(here):
+    if "small" in here.current:
+        return f"Spec: none, a small change ({', '.join(here.current['approved'])})"
     prefix = re.search(r"Prefix: ?(\S+)", here.current["approved"]["title"])[1]
     return f"Spec: {prefix} ({spec.SPECS}/{here.feature}.md)"

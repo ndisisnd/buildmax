@@ -4,6 +4,21 @@ All notable changes to this project will be documented here.
 
 ## 2027-01-01
 
+### [18] — Make a small change without a spec
+
+A small change or a bug fix now goes from the request to the preview with no spec and no tickets. The user asks in plain words, and that is the approval. A bug fix still comes with a test that failed first. When the real change turns out to touch stored data, an API or a critical journey, it cannot ship this way and moves to the full route with its work kept. This is phase 14 of the buildmax v0.1.0 plan.
+
+Spec: buildmax-v0.1.0 (.nxtup/in progress/buildmax-v0.1.0.md)
+
+- `src/buildmax/small.py`, `skills/small/SKILL.md`: Added the short route, and the rules by which a change must leave it
+- `src/buildmax/spec.py`: Changed so that `open` brings a small change to the full route
+- `src/buildmax/allow.py`: Changed to allow the script of the short route without a question
+- `src/buildmax/accept.py`: Changed so that "all passed" without a name goes to the only preview that waits
+- `src/buildmax/ship.py`: Fixed a feature in a folder of its own being asked for its changelog entry twice
+- `src/buildmax/`: Changed the other scripts to work for a feature without a spec
+- `tests/test_small.py`, `test_spec.py`, `test_claude_code.py`, `conftest.py`: Added tests of these, and made the tests share one prepared project
+- Follow-up: going on by the full route after the switch has not been tried with a real model
+
 ### [17] — Ship a feature until it is live
 
 When the last checks pass, buildmax now merges the feature and brings it to the people who use it. A web app goes live on Vercel or Cloudflare, and a tool gets a tagged release. Then buildmax tries what is live, and when something is wrong, says so at once and offers to bring the version before back. A change that deletes stored data waits for a backup and the user's yes. This is phase 13 of the buildmax v0.1.0 plan.

@@ -53,7 +53,11 @@ def ticket_folder(common_dir, branch):
     known = spec.worktrees(common_dir).get(branch)
     if known:
         return known[0][len("worktree ") :]
-    # Beside the project, where git, the linters and the tests of the project do not look.
+    return own_folder(common_dir, branch)
+
+
+def own_folder(common_dir, branch):
+    """Return a place beside the project, where its git, linters and tests do not look."""
     return os.path.join(f"{os.path.dirname(common_dir)}-tickets", branch)
 
 
@@ -86,7 +90,7 @@ def _is_free(common_dir, feature, branch):
     if ask_git(common_dir, "rev-list", f"{ref(feature)}..{ref(branch)}").stdout:
         return False
     known = spec.worktrees(common_dir).get(branch, [])
-    folder = os.path.join(f"{os.path.dirname(common_dir)}-tickets", branch)
+    folder = own_folder(common_dir, branch)
     if not os.path.exists(folder):
         return not known or known[0] == f"worktree {folder}"
     clean = known[:1] == [f"worktree {folder}"] and "locked initializing" not in known
@@ -229,6 +233,16 @@ def main_branches(folder, current):
         if places:
             return name, places
     return None, []
+
+
+def base_of(folder, feature, current, commit="HEAD"):
+    """Return the commit where the feature left the main branch, also after it took in more."""
+    places = main_branches(folder, current)[1]
+    if places:
+        return ask_git(folder, "merge-base", commit, *places).stdout.strip()
+    # The main branch is not known. Before the build, the feature's only commit is its spec.
+    file = os.path.join(spec.SPECS, f"{feature}.md")
+    return ask_git(folder, "log", "--diff-filter=A", "--format=%H^", "--", file).stdout.split()[-1]
 
 
 def changed_code(common_dir, current, commit, other):

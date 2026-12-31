@@ -60,7 +60,7 @@ def go_on(common_dir, feature, folder):
         return release.begin(here)
     release.number(here)
     entry = current.get("entry")
-    if entry and build.changed_code(common_dir, current, entry["commit"], "HEAD"):
+    if entry and build.changed_code(common_dir, current, entry["commit"], head_of(folder)):
         entry = None
     if entry:  # Before the checks, so that they see all that is sent.
         changelog.write(here, entry["text"])

@@ -19,11 +19,11 @@ sys.path.insert(0, os.path.join(ROOT, "src"))
 from buildmax import branches, state
 
 # Which agent runs each script. The build belongs to the main thread.
-RUNS = {"build": None, "helper": "buildmax:helper", "review": "buildmax:reviewer"}
+RUNS = {"build": None, "small": None, "helper": "buildmax:helper", "review": "buildmax:reviewer"}
 KERMIT = os.path.join(ROOT, "skills", "kermit")
 # One command, with plain words after it, and text on stdin in which the shell changes nothing.
 SCRIPT = re.compile(
-    rf'python3 -I -S "{re.escape(ROOT)}/src/buildmax/(build|helper|review)\.py"[ \w.,-]*'
+    rf'python3 -I -S "{re.escape(ROOT)}/src/buildmax/(build|small|helper|review)\.py"[ \w.,-]*'
     r"( <<'EOF'\n(?:(?!EOF\n).*\n)*EOF)?\s*"
 )
 

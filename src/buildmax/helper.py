@@ -167,6 +167,10 @@ def finish(work, message):
     """Check, commit and merge the work. Return what to show."""
     message = message.strip() or work.ticket.get("message", "")
     work.save(message=message)
+    if work.small:
+        from buildmax import small  # noqa: PLC0415 - it uses this module.
+
+        small.need_test(work)
     if work.unproven() and not work.passes("tests that fail first"):
         work.refuse(
             "tests that fail first",

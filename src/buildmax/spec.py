@@ -36,16 +36,18 @@ TESTS = ("unit", "integration", "none")
 Checked = namedtuple("Checked", "path parts problems blocking waiting")
 
 
-def open_feature(folder, name):
+def open_feature(folder, name, **more):
     """Open a feature on a branch of the same name, and return the path of its spec."""
     common_dir, branch = place(folder)
-    if not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", name):
-        raise StateError("A feature's name has small letters, digits and single hyphens only.")
     features = state.load(common_dir)
-    if name in features:
-        raise StateError(
-            f"The feature {name} is open already. Change its spec on the branch {name}."
-        )
+    known = features.get(name, {})
+    if "small" in known and known["step"] != "ship":  # It turned out to need a spec.
+        with state.change(common_dir, name) as current:
+            current.update(step="spec", tickets={})
+            del current["small"]
+        log.add(common_dir, name, "open spec", "passed", "It goes on by the full route.")
+        return spec_path(common_dir, name)
+    check_name(features, name)
     current = state.owner(common_dir, branch)[0]
     if current in features:
         raise StateError(
@@ -59,9 +61,19 @@ def open_feature(folder, name):
         made = git(folder, "switch", "-q", "-c", name)
         if made.returncode:
             raise StateError(f"The branch {name} was not made. {made.stderr.decode().strip()}")
-    state.create(common_dir, name, **({"main": branch} if branch not in ("", name) else {}))
+    main = {"main": branch} if branch not in ("", name) else {}
+    state.create(common_dir, name, **{**main, **more})
     log.add(common_dir, name, "open spec", "passed")
     return spec_path(common_dir, name)
+
+
+def check_name(features, name):
+    if not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", name):
+        raise StateError("A feature's name has small letters, digits and single hyphens only.")
+    if name in features:
+        raise StateError(
+            f"The feature {name} is open already. Change its spec on the branch {name}."
+        )
 
 
 def place(folder):
@@ -100,6 +112,10 @@ def worktrees(common_dir):
 
 def check(common_dir, feature):
     path = spec_path(common_dir, feature)
+    current = state.load(common_dir)[feature]
+    approved = current.get("approved", {})
+    if "small" in current:  # What the user asked for is all there is.
+        return Checked(None, approved, [], [], [])
     try:
         with open(path, encoding="utf-8-sig") as file:
             text = file.read()
@@ -107,7 +123,6 @@ def check(common_dir, feature):
         raise StateError(f"There is no spec yet in {path}. /buildmax:spec writes it.") from None
     except (OSError, ValueError) as error:
         raise StateError(f"The spec in {path} cannot be read: {error}") from error
-    approved = state.load(common_dir)[feature].get("approved", {})
     parts, problems, blocking = examine(text, approved)
     problems += _same_prefix(path, parts["title"])
     waiting = [name for name, part in parts.items() if approved.get(name) != part]
@@ -184,7 +199,7 @@ def _read(text):
             cells = re.split(r"(?<!\\)\|", re.sub(r"^\||(?<!\\)\|$", "", line.strip()))
             cells = [_plain(cell) for cell in cells]
             if cells != COLUMNS and not all(re.fullmatch(":?-+:?", cell) for cell in cells):
-                problems += [(number, why) for why in _wrong_criterion(cells, name, lines)]
+                problems += [(number, why) for why in wrong_criterion(cells, name, lines)]
                 lines[cells[0]] = [(number, " | ".join(cells[1:]))]
                 stories.setdefault(name, []).append(cells[0])
         else:
@@ -192,7 +207,7 @@ def _read(text):
     return lines, stories, problems
 
 
-def _wrong_criterion(cells, story, known):
+def wrong_criterion(cells, story, known):
     if len(cells) != len(COLUMNS):
         yield (
             f"This row has {len(cells)} columns and not 4 columns: {', '.join(COLUMNS)}. "
@@ -265,6 +280,12 @@ def main(action, name=""):
         else:
             with open(TEMPLATE, encoding="utf-8") as file:
                 print(f"Opened {name}. Write its spec to {path}, in this format:\n\n{file.read()}")
+            common_dir = place(folder)[0]
+            kept = state.load(common_dir)[name].get("approved", {}).items()
+            if kept:
+                prefix = next(iter(kept))[0].split("-")[0]
+                print(f"The prefix is {prefix}. The user asked for this, so keep it as it is:")
+                print("\n".join(f"| {id} | {part} |" for id, part in kept))
         return
     common_dir, branch = place(folder)
     feature = state.find(common_dir, branch, name)

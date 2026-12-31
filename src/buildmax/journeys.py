@@ -23,14 +23,23 @@ CONFIG = """export default {{
 NO_BROWSER = re.compile(r"Executable doesn't exist|playwright install")
 
 
+def specs_of(root):
+    """Return the text of each spec in the project by its file name."""
+    folder = os.path.join(root, spec.SPECS)
+    names = sorted(os.listdir(folder)) if os.path.isdir(folder) else ()
+    return {name: scans.read(folder, name) for name in names if name.endswith(".md")}
+
+
+def is_critical(text):
+    return re.search(r"^Journey:\s*critical", text, re.MULTILINE)
+
+
 def check(commit, feature):
     """Run and log the journeys. Return what is wrong, and what to show, both empty when they pass."""
-    folder = os.path.join(commit.root, spec.SPECS)
-    specs = {name: scans.read(folder, name) for name in sorted(os.listdir(folder))}
     prefixes = {
         name: re.search(r"^Prefix:\s*(\w+)", text, re.MULTILINE)[1]
-        for name, text in specs.items()
-        if name.endswith(".md") and re.search(r"^Journey:\s*critical", text, re.MULTILINE)
+        for name, text in specs_of(commit.root).items()
+        if is_critical(text)
     }
     part = next((part for part in checks.parts_of(commit.root) if part["stack"] == "web"), None)
     if not prefixes:

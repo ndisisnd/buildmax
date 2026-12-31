@@ -25,6 +25,7 @@ class Work:
         self.criteria = {
             name: left[name] for name in names or self.ticket["criteria"] if name in left
         }
+        self.small = "small" in current
         found = current.get("review", {}).get("findings", {})
         self.findings = {name: found[name] for name in self.criteria if name in found}
         self.whole = self.ticket["branch"] == feature

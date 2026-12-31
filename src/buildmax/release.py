@@ -30,6 +30,7 @@ from buildmax.branches import (
     head_of,
     is_ancestor,
     logged,
+    own_folder,
     ref,
     remove_folders,
 )
@@ -41,7 +42,7 @@ END = """{feature} is shipped: it is merged into {main}, and closed in buildmax.
 
 {lines}
 
-It took {time} from the approved spec{saved}.
+It took {time} from {begin}{saved}.
 
 Tell the user in plain English: what they have now and where, what was checked, each warning, what they let pass, and the time. Then stop."""
 BACK = (
@@ -333,7 +334,7 @@ def _close(here, shown, let=()):
     approved = [
         row["time"]
         for row in rows
-        if row["action"] == "approve spec" and row["outcome"] == "passed"
+        if row["action"] in ("approve spec", "small change") and row["outcome"] == "passed"
     ]
     begun = (approved or [rows[0]["time"]])[0]
     spent = datetime.now(timezone.utc) - datetime.fromisoformat(begun)
@@ -343,6 +344,7 @@ def _close(here, shown, let=()):
         main=here.name,
         shown=shown,
         lines="\n".join(f"- {line}" for line in [*here.current["release"]["lines"], *let]),
+        begin="the request" if "small" in here.current else "the approved spec",
         time=f"{spent.days * 24 + spent.seconds // 3600} h {spent.seconds // 60 % 60} min",
         saved=f", and results that were reused saved {saved} s" if saved else "",
     )
@@ -356,6 +358,7 @@ def _close(here, shown, let=()):
     forward(here.common_dir, here.name, here.main)
     if ask_git(here.folder, "branch", "--show-current").stdout.strip() == here.feature:
         ask_git(here.folder, "switch", "-q", here.name)
+    ask_git(here.common_dir, "worktree", "remove", own_folder(here.common_dir, here.feature))
     for branch in {
         here.feature,
         *(ticket.get("branch") for ticket in here.current["tickets"].values()),

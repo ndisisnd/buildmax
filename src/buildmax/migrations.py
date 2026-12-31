@@ -38,9 +38,8 @@ SUPABASE = re.compile(r"\b(auth|storage|vault|extensions|anon|authenticated|serv
 BACKUP = 24 * 3600  # Seconds. An older copy misses too much.
 
 
-def check(here, commit):
-    """Return the problems, and what to show. Both are empty when the feature has no migration."""
-    folder = here.folder
+def find(folder):
+    """Return the settings about migrations by file, and the migrations of the project."""
     tracked = sorted(run_tests.tracked(folder))
     settings = {name: scans.read(folder, name) for name in tracked if SETTINGS.search(name)}
     places = [
@@ -53,11 +52,16 @@ def check(here, commit):
         known = FILE.search(name) or (name.endswith(".sql") and name.startswith(tuple(places)))
         return known and not UNDO.search(name) and not scans.TEST_FILE.search(name)
 
-    changed = ask_git(folder, "diff", "--name-only", "--diff-filter=d", here.main, "HEAD").stdout
-    new = [name for name in changed.splitlines() if is_one(name)]
+    return settings, [name for name in tracked if is_one(name)]
+
+
+def check(here, commit):
+    """Return the problems, and what to show. Both are empty when the feature has no migration."""
+    folder, (settings, files) = here.folder, find(here.folder)
+    changed = ask_git(folder, "diff", "--name-only", here.main, "HEAD").stdout.splitlines()
+    new = [name for name in files if name in changed]
     if not new:
         return [], ""
-    files = [name for name in tracked if is_one(name)]
     kind = _kind(folder, new[0], files, settings)
     wrong, not_tried = [], []
 

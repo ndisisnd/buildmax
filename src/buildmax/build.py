@@ -140,7 +140,7 @@ def check_spec(common_dir, feature):
         waiting = spec.summary(found.parts, found.waiting)
         raise StateError(f"Type /buildmax:approve first. You have not approved:\n{waiting}")
     root = spec.folder_of(common_dir, feature)
-    needed = (os.path.relpath(found.path, root), "prek.toml", ".cook")
+    needed = (*([found.path] if found.path else []), "prek.toml", ".cook")
     missing = git(root, "status", "--porcelain", "--", *needed).stdout.decode().splitlines()
     if missing:
         names = ", ".join(line[3:] for line in missing)
@@ -254,7 +254,7 @@ def next_steps(common_dir, feature, guide=None):
         action = "code" if ready and ticket.get("turn") != "judge" else "brief"
         prompt = f"Run this first, and do what it prints: {HELPER} {action} {id} {feature}"
         agent = "the agent `buildmax:helper` with this prompt"
-        if ticket.get("branch") != feature or id[0] == "R":
+        if ticket.get("branch") != feature or id[0] == "R" or "small" in current:
             return f"{shown}start {agent}:\n   {prompt}"
         return (
             "Read the spec, and split what is not built yet between as few helpers as make sense. "
@@ -283,6 +283,12 @@ def next_steps(common_dir, feature, guide=None):
 
 def _review(common_dir, feature, current, lines, guide):
     """Return what comes after the last ticket: a review, a repair, the user's choice, or the end."""
+    if "small" in current:
+        from buildmax import small  # noqa: PLC0415 - it uses this module.
+
+        larger = small.leave(common_dir, feature, current)
+        if larger:
+            return larger
     review = current.get("review", {"rounds": 0, "findings": {}})
     findings, last = review["findings"], review["rounds"] >= ROUNDS
     still_open = [id for id in to_build(current) if id in findings]
@@ -301,7 +307,7 @@ def _review(common_dir, feature, current, lines, guide):
     newer = ["all"]
     if "commit" in review:
         newer = changed_code(common_dir, current, review["commit"], ref(feature))
-    if newer and not last:
+    if newer and not last and "small" not in current:
         return "\n".join(lines) + (
             f"\nAll is built. Round {review['rounds'] + 1} of the review: start the agent "
             "`buildmax:reviewer` with this prompt:\n   Run this first, and do what it prints: "
@@ -313,12 +319,13 @@ def _review(common_dir, feature, current, lines, guide):
         return f"accepted because {found['accepted']}" if "accepted" in found else "repaired"
 
     lines += [f"- {id} | {text}" for id, text in current["approved"].items() if "." in id]
-    lines.append("Found after the build:" if findings else "The review found nothing.")
+    if findings or "small" not in current:
+        lines.append("Found after the build:" if findings else "The review found nothing.")
     lines += [
         f"- {id}, {end(found)}: {found['text'].rpartition(' | ')[0]}"
         for id, found in findings.items()
     ]
-    if newer:
+    if newer and last:
         lines.append(f"Changed after round two, tested, and not reviewed again: {', '.join(newer)}")
     from buildmax import preview  # noqa: PLC0415 - it uses this module.
 
@@ -454,7 +461,7 @@ def main(action, name=""):
         found = check_spec(common_dir, feature)
         left = to_build(state.load(common_dir)[feature], found.parts)
         setting = ask_git(common_dir, "config", "--bool", "buildmax.tickets").stdout
-        if left and (said[1] == "with" if said else setting == "true\n"):
+        if left and found.path and (said[1] == "with" if said else setting == "true\n"):
             with open(SPLIT, encoding="utf-8") as file:
                 steps = file.read().replace("SCRIPT", SCRIPT).replace("FEATURE", feature)
             print(f"The spec: {found.path}\nLeft to build: {', '.join(left)}\n\n{steps}")

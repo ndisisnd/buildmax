@@ -1,7 +1,5 @@
 """The text that a helper gets when it starts: its ticket, the rules and the steps."""
 
-import os
-
 from buildmax import build, scans, spec
 from buildmax.state import StateError
 
@@ -57,9 +55,7 @@ CODE = (
 <One or two plain sentences: what a person can now do, and why.>
 
 Technical:
-- <path> — <change, with a line for each file that you changed>
-
-Spec: {ids} ({spec})
+- <path> — <change, with a line for each file that you changed>{spec}
 EOF
    Types: ✨ feat, 🐛 fix, 💄 style, ♻️ refactor, 🔧 chore. The first line has at most 72 characters. Add no attribution.""",
 )
@@ -74,9 +70,10 @@ def brief(work):
     words = {
         "command": build.HELPER,
         "where": f"{work.id} {work.feature}{names}",
-        "ids": ", ".join(work.criteria),
         "tested": ", ".join(work.unproven() or build.unproven({}, work.criteria)),
-        "spec": os.path.join(spec.SPECS, f"{work.feature}.md"),
+        "spec": ""
+        if work.small
+        else f"\n\nSpec: {', '.join(work.criteria)} ({spec.SPECS}/{work.feature}.md)",
         "tests": ", ".join(work.ticket.get("tests", {})),
         "changed": "\n".join(map(work.change_of, work.changed_tests())),
     }
@@ -94,7 +91,7 @@ def brief(work):
         [
             f"Ticket {work.id}: {work.ticket['title']}. {work.ticket['reason']}",
             f"Work only in {work.folder}, and give your tools full paths. Its files: {shown}",
-            f"The rest of the spec, only if you need it: {found.path}",
+            *((f"The rest of the spec, only if you need it: {found.path}",) if found.path else ()),
             "",
             "Criteria (ID | severity | text | test level)",
             *(f"- {name} | {text}" for name, text in work.criteria.items()),

@@ -7,6 +7,8 @@ from buildmax import build, checks, helper, results, run_tests, scans
 
 def check(common_dir, feature, folder, current):
     """Run and log only those tests. Return the severity, text and criteria of each problem."""
+    if "small" in current:  # It has no spec to compare with.
+        return []
     accepted = {  # By the user, who said why.
         name
         for id, found in current["review"]["findings"].items()

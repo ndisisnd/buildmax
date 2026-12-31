@@ -5,6 +5,7 @@
         "approved": {<part of the spec>: <its text>},  # Only when the user approved the spec.
         "built": {<criterion>: <its text>},
         "main": <the branch where the feature began>,
+        "small": <the steps of the testing guide>,  # Only of a small change, which has no spec.
         "tickets": {<id>: {
             "status": "todo" | "building" | "done",
             "branch": ..., "base": ...,  # `base` is the commit where the ticket's own work begins.

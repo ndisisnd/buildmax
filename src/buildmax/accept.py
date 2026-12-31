@@ -39,6 +39,12 @@ def answer(prompt, folder):
     try:
         common_dir, branch = spec.place(folder)
         name, _, commit = (everything[1] if everything else head).partition(" ")
+        open_ = [
+            each
+            for each, saved in state.load(common_dir).items()
+            if saved.get("preview", {"outcome": 1})["outcome"] is None
+        ]
+        name = name or (open_[0] if len(open_) == 1 else "")
         feature = state.find(common_dir, branch, name if marks or everything else "")
         if marks or everything:
             marks = None if everything else marks

@@ -34,8 +34,7 @@ class Feature:
         self.current = current = state.load(common_dir)[feature]
         if current["step"] != "build":
             raise StateError(f"{feature} is not being built now. Stop, and report this.")
-        spec.spec_path(common_dir, feature)  # It says what to do when the branch is not in use.
-        self.folder = branches.ticket_folder(common_dir, feature)
+        self.folder = spec.folder_of(common_dir, feature)  # It says when the branch is not in use.
         self.commit = self.git("rev-parse", "--verify", f"{commit or 'HEAD'}^{{commit}}").strip()
         self.approved = current["approved"]
         self.review = current.get("review", {"rounds": 0, "findings": {}})
@@ -45,7 +44,7 @@ class Feature:
             raise StateError(
                 "This feature has had its two rounds of review. Stop, and report this."
             )
-        self.base = self._base(feature)
+        self.base = branches.base_of(self.folder, feature, current, self.commit)
         self.changes = self._changes(self.base)
         if last and last != self.commit and branches.is_ancestor(self.folder, last, self.commit):
             # Without what came from the main branch in the meantime.
@@ -62,15 +61,6 @@ class Feature:
         """Return the text of a file in a commit, empty when it is not there."""
         found = scans.git(self.folder, "show", f"{commit or self.commit}:{file}")
         return found.stdout.decode(errors="replace")
-
-    def _base(self, feature):
-        """Return the commit where the feature left the main branch, also after it took in more."""
-        places = branches.main_branches(self.folder, self.current)[1]
-        if places:
-            return self.git("merge-base", self.commit, *places).strip()
-        # The main branch is not known. Before the build, the feature's only commit is its spec.
-        file = os.path.join(spec.SPECS, f"{feature}.md")
-        return self.git("log", "--diff-filter=A", "--format=%H^", "--", file).split()[-1]
 
     def _changes(self, since):
         """Return by file its changed text with the new line numbers, those numbers, and what went."""

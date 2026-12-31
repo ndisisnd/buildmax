@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from conftest import SPEC
+from conftest import SPEC, read_worktrees
 
 from buildmax import approve, log, spec, state
 
@@ -176,6 +176,20 @@ def test_a_feature_that_cannot_be_opened_changes_nothing(repo, tmp_path):
     subprocess.run(["git", "init", "-q", "-b", "main", str(empty)], check=True)
     assert "no commits" in run_spec(empty, "open", "csv")
     assert (empty / ".git/HEAD").read_text() == "ref: refs/heads/main\n"
+
+
+WORKTREES = spec.worktrees
+
+
+def test_the_folder_of_each_branch_is_what_git_says(repo, tmp_path):
+    folder = repo.worktree(tmp_path / "a", "a/b")
+    repo.git("worktree", "lock", "--reason", "initializing", str(folder))
+    repo.git("worktree", "add", "-q", "--detach", str(tmp_path / "c"))
+    real = WORKTREES(repo.common_dir)
+    assert "locked initializing" in real["a/b"]
+    quick = read_worktrees(repo.common_dir)
+    assert set(quick) == set(real) == {"feature", "a/b"}
+    assert all(set(quick[branch]) <= set(real[branch]) for branch in real)
 
 
 # Checking and approving.

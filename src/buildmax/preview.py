@@ -1,7 +1,6 @@
 """What comes after the review: the acceptance tests, the testing guide, the preview, and what the
 user says about it. Only the hook in accept.py records that the user accepts."""
 
-import os
 import re
 
 from buildmax import branches, build, criteria, log, scans, ship, show, spec, state
@@ -29,7 +28,7 @@ OPENED = """
 The preview of {feature} is open: {url}
 {where}
 
-Tell the user in plain English: the link and where it opened, what was built, what the review found and what was repaired, and which tests changed and why. Then how to go on: check the steps in the guide on the page, press "Copy results", and paste them here. When something is wrong, they can also just say so here. `/buildmax:build` opens the preview again when it was closed. Then stop. Only the user can accept, by pasting the results."""
+Tell the user in plain English: the link and where it opened, what was built, what was found and repaired and which tests changed, if anything. Then how to go on: check the steps in the guide on the page, press "Copy results", and paste them here. When something is wrong, they can also just say so here. `/buildmax:build` opens the preview again when it was closed. Then stop. Only the user can accept, by pasting the results."""
 
 
 def after_review(common_dir, feature, lines, guide=None):
@@ -57,14 +56,16 @@ def after_review(common_dir, feature, lines, guide=None):
     problems = criteria.check(common_dir, feature, folder, current)
     if problems:
         return _repair(common_dir, feature, problems)
+    if not known:
+        guide = guide or current.get("small")
     if guide:
-        steps, tested = _read_guide(guide, covers, approved)
+        steps, tested = read_guide(guide, covers, approved)
         before = _still_passed(common_dir, current, commit) if old else []
         steps = [next((each for each in before if _same(each, step)), step) for step in steps]
     elif known:
         steps, tested = _still_passed(common_dir, current, commit), old["tested"]
     else:
-        return _ask(feature, folder, covers, old)
+        return _ask(feature, folder, covers, current)
     preview = {"commit": commit, "covers": covers, "steps": steps, "tested": tested}
     preview.update(number=old.get("number", 0) + 1, outcome=None, reached=commit, affected=[])
     try:
@@ -96,11 +97,10 @@ def _add_findings(findings, kind, problems):
         findings[f"{kind}-{number}.{each}"] = found
 
 
-def _ask(feature, folder, covers, old):
+def _ask(feature, folder, covers, current):
     """Ask the main thread for the steps, and name the code with the words on the screen."""
-    file = os.path.join(spec.SPECS, f"{feature}.md")
-    first = scans.git(folder, "log", "--diff-filter=A", "--format=%H", "--", file).stdout.decode()
-    changed = scans.git(folder, "diff", "--name-only", first.split()[-1], "--", *scans.EDITED)
+    base = branches.base_of(folder, feature, current)
+    changed = scans.git(folder, "diff", "--name-only", base, "--", *scans.EDITED, f":!{spec.SPECS}")
     files = [
         name
         for name in changed.stdout.decode().splitlines()
@@ -108,7 +108,7 @@ def _ask(feature, folder, covers, old):
     ]
     again = "".join(
         f"\ndo: {step['do']}\nsee: {step['see']}\ncovers: {step['covers']}\n"
-        for step in old.get("steps", ())
+        for step in current.get("preview", {}).get("steps", ())
     )
     return STEPS.format(
         names=", ".join(covers),
@@ -119,7 +119,7 @@ def _ask(feature, folder, covers, old):
     )
 
 
-def _read_guide(text, covers, approved):
+def read_guide(text, covers, approved):
     """Return the steps, and what only tests show. Refuse them when a criterion is left out."""
     steps, tested, problems, left = [], [], [], set(covers)
     for block in build.read_blocks(text, ("covers", "tested")):

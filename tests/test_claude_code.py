@@ -211,6 +211,7 @@ def test_the_reviewer_runs_its_own_script_and_edits_nothing(ticket, repo):
     ("command", "main", "helper"),
     [
         (f'{SCRIPTS}/build.py" start feature', True, False),
+        (f"{SCRIPTS}/small.py\" a-b <<'EOF'\nchange: x\nEOF", True, False),
         (f'{SCRIPTS}/helper.py" brief T1 feature CSV-1.1, CSV-1.2', False, True),
         (f"{SCRIPTS}/helper.py\" finish T1 a-b <<'EOF'\n✨ $(rm x) `y` EOF\n\nz\nEOF", False, True),
         (f"{SCRIPTS}/helper.py\" finish T1 a <<'EOF'\nx\nEOF\nrm -rf x\nEOF", False, False),

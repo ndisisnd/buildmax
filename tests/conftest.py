@@ -21,6 +21,7 @@ from buildmax import (
     review,
     run_tests,
     show,
+    spec,
     state,
 )
 
@@ -66,6 +67,17 @@ FILES = {
 SMALL = SPEC.replace("Journey: critical", "Journey: not critical").replace("Critical", "Major")
 ALL = ("CSV-1.1", "CSV-1.2", "CSV-1.3")
 
+# What git does for a project of years takes time in a test, and so does each wait for the disk.
+os.environ.update(
+    GIT_CONFIG_NOSYSTEM="1",
+    GIT_CONFIG_COUNT="2",
+    GIT_CONFIG_KEY_0="maintenance.auto",
+    GIT_CONFIG_VALUE_0="false",
+    GIT_CONFIG_KEY_1="core.fsync",
+    GIT_CONFIG_VALUE_1="none",
+)
+os.fsync = lambda _: None
+
 STAND_IN = Path(__file__).with_name("stand_in.sh")
 
 
@@ -95,11 +107,16 @@ class Programs:
 class Repo:
     """A real git repo on a feature branch, in a temporary folder."""
 
-    def __init__(self, folder):
+    def __init__(self, folder, first=None):
         self.folder = folder
         self.common_dir = str(folder / ".git")
+        if first:  # A copy is faster than three times git.
+            shutil.copytree(first, folder)
+            return
         folder.mkdir()
         self.git("init", "-q", "-b", "feature")
+        shutil.rmtree(folder / ".git/hooks")  # Only samples.
+        (folder / ".git/hooks").mkdir()
         self.commit("first")
 
     def git(self, *args):
@@ -131,9 +148,34 @@ class Repo:
         return folder
 
 
+def read_worktrees(common_dir):
+    """Stand in for `spec.worktrees`: read what git keeps, because the tests ask this 1,500 times."""
+    linked = sorted(Path(common_dir, "worktrees").glob("*"))
+    places = [
+        (Path(common_dir), os.path.dirname(common_dir)),
+        *((each, (each / "gitdir").read_text().strip()[: -len("/.git")]) for each in linked),
+    ]
+    found = {}
+    for kept, folder in places:
+        head = (kept / "HEAD").read_text().strip()
+        lock = [f"locked {each.read_text().strip()}".strip() for each in kept.glob("locked")]
+        found[head.partition("refs/heads/")[2]] = [f"worktree {folder}", *lock]
+    return {branch: lines for branch, lines in found.items() if branch}
+
+
+@pytest.fixture(autouse=True)
+def quick_worktrees(monkeypatch):
+    monkeypatch.setattr(spec, "worktrees", read_worktrees)
+
+
+@pytest.fixture(scope="session")
+def first(tmp_path_factory):
+    return Repo(tmp_path_factory.mktemp("first") / "repo").folder
+
+
 @pytest.fixture
-def repo(tmp_path):
-    return Repo(Path(tmp_path).resolve() / "repo")
+def repo(tmp_path, first):
+    return Repo(Path(tmp_path).resolve() / "repo", first)
 
 
 def planned(*criteria, after=()):
@@ -298,8 +340,8 @@ def prepared(tmp_path_factory):
 
 
 @pytest.fixture
-def make(opened, repo, monkeypatch, tmp_path, prepared):
-    """Return a function that makes an app that is built and reviewed, with stand-ins for its tools."""
+def pages(opened, repo, monkeypatch, tmp_path):
+    """The pages that the browser is asked to open. The project becomes a web app."""
     pages = []
     monkeypatch.setattr(show.webbrowser, "open", pages.append)
     (tmp_path / "temp").mkdir()
@@ -309,7 +351,20 @@ def make(opened, repo, monkeypatch, tmp_path, prepared):
     (repo.folder / ".cook/stack.lock.json").write_text(json.dumps({"parts": [LOCK]}))
     (repo.folder / "package.json").write_text(json.dumps(PACKAGE))
     repo.git("add", ".")
-    apps = []
+    yield pages
+    for name in state.load(repo.common_dir):
+        show.close(repo.common_dir, name)
+
+
+def add_programs(programs):
+    programs.program("gitleaks", "echo '[]'")
+    programs.program("npm", VITE)
+    programs.program("vite", SERVES)
+
+
+@pytest.fixture
+def make(opened, repo, tmp_path, prepared, pages):
+    """Return a function that makes an app that is built and reviewed, with stand-ins for its tools."""
 
     def make(spec=SMALL, tests=TESTS):
         files = [path for path in sorted(repo.folder.rglob("*")) if ".git" not in path.parts]
@@ -325,11 +380,8 @@ def make(opened, repo, monkeypatch, tmp_path, prepared):
         else:
             repo.git("branch", "main")
         build = opened(spec, None, prepared=copied)
-        build.programs.program("gitleaks", "echo '[]'")
-        build.programs.program("npm", VITE)
-        build.programs.program("vite", SERVES)
+        add_programs(build.programs)
         app = App(build, pages)
-        apps.append(app)
         if not copied:
             app.commit(**{name.replace(".", "__"): text for name, text in tests.items()})
             app.reviewed()
@@ -338,10 +390,7 @@ def make(opened, repo, monkeypatch, tmp_path, prepared):
                 (tmp_path / "ready").rename(ready)
         return app
 
-    yield make
-    for app in apps:
-        if app.where[1] in state.load(app.where[0]):
-            show.close(*app.where)
+    return make
 
 
 @pytest.fixture
