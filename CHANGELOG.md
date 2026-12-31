@@ -4,6 +4,18 @@ All notable changes to this project will be documented here.
 
 ## 2026-12-31
 
+### [4] — Log every action, and never repeat a check that already passed
+
+Each feature now has a log of what was done, the outcome and how long it took. A check that passed is not run again on the same input, also on another branch, and the log shows the time that this saved. This is phase 2 of the buildmax v0.1.0 plan.
+
+Spec: buildmax-v0.1.0 (.nxtup/in progress/buildmax-v0.1.0.md)
+
+- `src/buildmax/log.py`: Added a log file for each feature branch, where rows are only ever added
+- `src/buildmax/results.py`: Added `run_check`, which reuses a saved pass or runs the check, and logs either way
+  - failed, flaky and warning results are never reused; a check can have a maximum age or be marked as never reusable
+- `tests/test_log.py`, `tests/test_results.py`: Added 23 tests
+- Follow-up: the message of a check that crashes goes into the log, so the secret scan must keep secrets out of it
+
 ### [3] — Work on several features at once
 
 A repo can now have more than one feature open, so a quick bug fix can move ahead while a bigger feature is still being built. Changing one never affects the others.
