@@ -22,13 +22,13 @@ RULES = {
     "api": "It adds or changes an API contract that other code relies on.",
     "journey": "It changes code of the core journey.",
 }
-# How to install exactly what a lock file says, from the shared cache where possible. For Python,
-# the first `uv run` installs the packages by itself.
+# How to install exactly what a lock file says, from the shared cache where possible.
 INSTALLS = {
     "package-lock.json": "npm ci --prefer-offline --no-audit --no-fund --loglevel=error",
     "pnpm-lock.yaml": "pnpm install --frozen-lockfile --prefer-offline",
     "yarn.lock": "yarn install --frozen-lockfile",
     "bun.lock": "bun install --frozen-lockfile",
+    "uv.lock": "uv sync --locked",
 }
 
 
@@ -98,7 +98,8 @@ def _tickets(parts, split):
         large = [f"Critical criterion: {', '.join(critical)}."] if critical else []
         if rule in RULES:
             large.append(f"{RULES[rule]} {why}")
-        elif core:
+        # Only a Trivial criterion can have the test level none.
+        elif core and not all(parts.get(name, "").endswith(" | none") for name in own):
             large.append("The spec calls its journey critical.")
         tickets[id] = {
             "status": "todo",
@@ -233,7 +234,7 @@ def _install(folder, lock, command):
         says = "\n".join(output.strip().splitlines()[:5])
         raise StateError(
             f"The packages could not be installed in {folder}. `{command}` says:\n{says}\n"
-            f"Check the internet connection, and that {lock} fits package.json. Then try again."
+            f"Check the internet connection, and that {lock} is up to date. Then try again."
         )
     return command
 

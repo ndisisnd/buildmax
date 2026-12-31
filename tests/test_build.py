@@ -126,6 +126,13 @@ def test_each_rule_makes_a_ticket_large_with_the_reason(repo, spec, rule, reason
     assert re.search(reason, ticket["reason"])
 
 
+def test_a_critical_journey_leaves_a_ticket_of_only_wording_small(repo):
+    repo.approved_spec(MAJOR.replace("not critical", "critical").replace("| Minor |", "| Major |"))
+    tickets = [planned("CSV-1.1"), planned("CSV-1.2"), planned("CSV-1.3")]
+    sizes = [ticket["size"] for ticket in split(repo, tickets).values()]
+    assert sizes == ["large", "large", "small"]
+
+
 @pytest.mark.parametrize(
     ("tickets", "reason"),
     [
@@ -281,7 +288,7 @@ def web(repo, tmp_path, monkeypatch):
     """A split project, with stand-ins for the package managers that note their folder."""
     programs = Programs(tmp_path / "bin")
     monkeypatch.setenv("PATH", f"{programs.bin}{os.pathsep}{os.environ['PATH']}")
-    for name in ("npm", "pnpm"):
+    for name in ("npm", "pnpm", "uv"):
         programs.program(name, 'echo "$PWD" >> "$0.calls"')
     repo.commit("package-lock.json")
     repo.approved_spec()
@@ -294,7 +301,7 @@ def test_each_part_gets_the_packages_of_its_lock_file_once(web):
     parts = [{"root": root} for root in ("web", "packages/a", "packages/b", "api")]
     for name, text in {
         "web/pnpm-lock.yaml": "",
-        "api/uv.lock": "",  # The first `uv run` installs these.
+        "api/uv.lock": "",
         ".cook/stack.lock.json": json.dumps({"parts": parts}),
     }.items():
         path = web.repo.folder / name
@@ -312,8 +319,9 @@ def test_each_part_gets_the_packages_of_its_lock_file_once(web):
     pnpm, pnpm_folder = web.calls("pnpm")
     assert "--frozen-lockfile" in pnpm
     assert pnpm_folder == str(folder / "web")
+    assert web.calls("uv") == ["sync --locked", str(folder / "api")]
     rows = log.rows(web.repo.common_dir, "feature")
-    assert [row["action"] for row in rows[-4:-2]] == ["install packages", "install packages"]
+    assert [row["action"] for row in rows[-5:-2]] == ["install packages"] * 3
 
 
 def test_a_failed_install_is_explained_and_the_next_try_works(web):

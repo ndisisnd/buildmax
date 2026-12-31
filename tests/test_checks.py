@@ -151,6 +151,26 @@ def test_a_new_version_of_a_tool_runs_the_check_again(types):
     assert len(types.calls("uv")) == 3
 
 
+def test_npm_packages_count_by_their_version_and_not_by_how_they_were_installed(project):
+    project.cook(stack="web", packageManager="npm", commands={"typecheck": "tsc -b"})
+    project.program("tsc", folder=project.folder / "node_modules/.bin")
+    project.program("node")
+    project.stage(".gitignore", "node_modules")
+    project.stage("package.json", "{}")
+
+    def check(**packages):
+        lock = project.folder / "node_modules/.package-lock.json"
+        lock.write_text(json.dumps({"packages": packages}))
+        project.check("types", ".")
+        return project.rows()[-1]["outcome"]
+
+    assert check(tsc={"version": "7.0"}) == "passed"
+    # `npm ci` also lists what `npm install` left out, because this computer does not need it.
+    after_ci = {"tsc": {"version": "7.0", "peer": True}, "mac": {"version": "2", "optional": True}}
+    assert check(**after_ci) == "reused"
+    assert check(tsc={"version": "7.1"}) == "passed"
+
+
 def test_a_tool_whose_version_is_not_known_always_runs(project):
     project.cook(source="custom", stack="custom-root", commands={"typecheck": "make types"})
     project.program("make")

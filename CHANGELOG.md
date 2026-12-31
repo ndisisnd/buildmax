@@ -4,6 +4,24 @@ All notable changes to this project will be documented here.
 
 ## 2026-12-31
 
+### [11] — Run only the tests that a change can affect
+
+buildmax now runs the tests that belong to a change, and leaves the full set for just before the merge. A pass is reused when nothing that could affect it changed. A test that fails and then passes by itself is reported as unreliable and does not stop the work. This is phase 8 of the buildmax v0.1.0 plan.
+
+Spec: buildmax-v0.1.0 (.nxtup/in progress/buildmax-v0.1.0.md)
+
+- `src/buildmax/run_tests.py`: Added the test runs, for the work of one ticket or for the whole project
+  - Vitest chooses the related tests itself; for pytest, buildmax follows the imports of the project
+  - a change to settings or other files that are not code runs all tests of that part, and says why
+  - tests run in another order than they are written, so that one that needs another is found without an extra run
+  - any other test command always runs whole
+- `src/buildmax/checks.py`: Changed to share how a part's tools and their versions are found
+  - npm packages now count by name and version, so that results are reused between the main folder and the tickets
+- `src/buildmax/build.py`: Changed so that a ticket with only wording stays small when the journey is critical, and Python packages are installed when a ticket starts
+- `tests/test_run_tests.py`, `test_checks.py`, `test_build.py`: Added tests of these
+- Follow-up: a Vitest test that depends on another is found only when the random order swaps the two
+- Follow-up: Python tests run one after another, unless the project has pytest-xdist
+
 ### [10] — Split an approved spec into tickets
 
 `/buildmax:build` splits an approved spec into a few tickets and shows them, each with its size and the reason. A script checks that no criterion is lost, and marks a ticket with a Critical criterion as large whatever the model says. A ticket can then start in its own branch and folder, with its packages installed. The helpers that do the work come later. This is phase 7 of the buildmax v0.1.0 plan.

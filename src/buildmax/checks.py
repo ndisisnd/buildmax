@@ -36,7 +36,7 @@ FORMATTERS = {
 # other package managers are not reused, because a new version of a tool would go unseen.
 VERSIONS = {
     "uv": ("uv", ".venv/pyvenv.cfg"),  # uv itself installs what uv.lock says before each run.
-    "npm": ("node", "node_modules/.package-lock.json"),
+    "npm": ("node",),  # See `versions`.
     "pnpm": ("node", "node_modules/.pnpm/lock.yaml"),
 }
 ONE_BY_ONE = re.compile(r"(dirname|<) \{file\}")
@@ -105,6 +105,38 @@ def _formatter(part, folder, lint):
     return FORMATTERS.get(name, (None, None))
 
 
+def environment(part, root):
+    """Return the environment in which the tools that are installed for this part are found."""
+    folders = (os.path.join(root, part["root"]), root)
+    bins = [os.path.join(folder, "node_modules", ".bin") for folder in folders]
+    python = [os.path.join(folder, ".venv", "bin") for folder in folders]
+    if part["stack"] == "web" and not any(map(os.path.isdir, bins)):
+        where = "" if part["root"] == "." else f" in the folder {part['root']}"
+        raise scans.NotRunError(
+            f"The tools are not installed here. Run `{part.get('packageManager')} install`{where}."
+        )
+    return {**os.environ, "PATH": os.pathsep.join([*bins, *python, os.environ["PATH"]])}
+
+
+def versions(part, root):
+    """Return the files that list the installed versions, and the version of what runs the tools."""
+    manager = part.get("packageManager")
+    program, *names = VERSIONS.get(manager, (None,))
+    folders = (os.path.join(root, part["root"]), root)
+    version = _version(program)
+    if version and manager == "npm":
+        # The list differs between `npm install` and `npm ci`, also when the packages are the same.
+        for folder in folders:
+            path = os.path.join(folder, "node_modules", ".package-lock.json")
+            if os.path.exists(path):
+                with open(path, encoding="utf-8") as file:
+                    packages = json.load(file)["packages"].items()
+                version.append(
+                    {name: each.get("version") for name, each in packages if "optional" not in each}
+                )
+    return [os.path.join(folder, name) for folder in folders for name in names], version
+
+
 def check_tool(commit, check, root, files):
     """Run a tool that cook set up for the part in the folder `root`."""
     with open(os.path.join(commit.root, ".cook", "stack.lock.json"), encoding="utf-8") as file:
@@ -113,15 +145,9 @@ def check_tool(commit, check, root, files):
     command = part_checks(part, folder)[check]
     files = [os.path.relpath(os.path.join(commit.root, file), folder) for file in files]
     where = "" if root == "." else f" in the folder {root}"
-    bins = [os.path.join(base, "node_modules", ".bin") for base in (folder, commit.root)]
-    manager = part.get("packageManager")
 
     def run():
-        if part["stack"] == "web" and not any(map(os.path.isdir, bins)):
-            raise scans.NotRunError(
-                f"The tools are not installed here. Run `{manager} install`{where}."
-            )
-        env = {**os.environ, "PATH": os.pathsep.join([*bins, os.environ["PATH"]])}
+        env = environment(part, commit.root)
         groups = [[file] for file in files] if ONE_BY_ONE.search(command) else [files]
         failed = False
         for group in groups:
@@ -131,16 +157,15 @@ def check_tool(commit, check, root, files):
             failed = failed or result.returncode != 0
         return "failed" if failed else "passed", command
 
-    program, *installed = VERSIONS.get(manager, (None,))
     staged, others = commit.content()
-    others += [os.path.join(base, name) for base in (folder, commit.root) for name in installed]
+    installed, version = versions(part, commit.root)
     row = commit.run(
         check if root == "." else f"{check} {root}",
         run,
-        files=others,
+        files=others + installed,
         settings=[command, files, staged],
-        tool_version=_version(program),
-        reusable=bool(program) and part["source"] == "cook",
+        tool_version=version,
+        reusable=bool(version) and part["source"] == "cook",
     )
     if row["outcome"] == "failed":
         repair = _formatter(part, folder, part["commands"].get("lint") or "")[1]
