@@ -1,5 +1,18 @@
 {
   "hooks": {
+    "PermissionRequest": [
+      {
+        "matcher": "Read",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3",
+            "args": ["-I", "-S", "${CLAUDE_PLUGIN_ROOT}/src/buildmax/allow_kermit.py"],
+            "timeout": 10
+          }
+        ]
+      }
+    ],
     "PreToolUse": [
       {
         "matcher": "Write|Edit|NotebookEdit",

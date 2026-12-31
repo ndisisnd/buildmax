@@ -4,6 +4,17 @@ All notable changes to this project will be documented here.
 
 ## 2026-12-31
 
+### [6] — Read the bundled commit style without asking for permission
+
+Claude Code no longer asks before it reads the commit style that comes with buildmax, so commits follow the real template, also when nobody is there to click. Everything else still needs the usual permission.
+
+Spec: buildmax-v0.1.0 (.nxtup/in progress/buildmax-v0.1.0.md)
+
+- `src/buildmax/allow_kermit.py`: Added the approval for files whose real path is inside `skills/kermit/`
+- `hooks/hooks.json`: Added a `PermissionRequest` hook for Read, which starts only when a permission is needed
+- `tests/test_claude_code.py`: Added 6 test cases, with links and `..` that lead out of the folder
+- Follow-up: a helper that commits unattended also needs permission to edit `CHANGELOG.md`
+
 ### [5] — Set up buildmax and kermit in a repo with one command
 
 `/buildmax:setup` now prepares a repo for buildmax and its commit style in one go. It keeps the text that is already there, and running it again changes nothing. This is phase 3 of the buildmax v0.1.0 plan.

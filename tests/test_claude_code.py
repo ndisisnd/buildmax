@@ -75,3 +75,56 @@ def test_a_hook_that_cannot_load_never_exits_with_success(building, tmp_path):
     path = str(building.folder / "app.py")
     result = run_hook("Write", {"file_path": path}, building.folder, root=tmp_path / "broken")
     assert result.returncode != 0
+
+
+def ask_to_read(path, cwd, root=ROOT):
+    """The hook's decision when Claude Code is about to ask permission to read `path`."""
+    entry = json.loads((ROOT / "hooks/hooks.json").read_text())["hooks"]["PermissionRequest"][0]
+    hook = entry["hooks"][0]
+    assert entry["matcher"] == "Read"
+    assert "onFailure" not in hook  # On this event, "block" would deny the read.
+    args = [arg.replace("${CLAUDE_PLUGIN_ROOT}", str(root)) for arg in hook["args"]]
+    call = {"tool_name": "Read", "tool_input": {"file_path": str(path)}, "cwd": str(cwd)}
+    result = subprocess.run(
+        [hook["command"], *args],
+        check=True,
+        input=json.dumps(call),
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+    )
+    if not result.stdout:
+        return None
+    return json.loads(result.stdout)["hookSpecificOutput"]["decision"]
+
+
+@pytest.fixture
+def plugin(tmp_path):
+    """A copy of the plugin, with links that lead out of and into its kermit folder."""
+    root = tmp_path / "plugin"
+    shutil.copytree(ROOT / "src", root / "src")
+    shutil.copytree(ROOT / "skills", root / "skills")
+    (root / "skills/kermit-extra").mkdir()
+    (root / "skills/kermit/way-out").symlink_to(tmp_path)
+    (tmp_path / "way-in").symlink_to(root / "skills/kermit/refs")
+    return root
+
+
+def test_reading_a_kermit_file_is_approved(tmp_path):
+    path = ROOT / "skills/kermit/refs/template-commit.md"
+    assert ask_to_read(path, tmp_path) == {"behavior": "allow"}
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "plugin/skills/setup/SKILL.md",
+        "plugin/skills/kermit/../setup/SKILL.md",
+        "plugin/skills/kermit-extra/notes.md",
+        "plugin/skills/kermit/way-out/secret",
+        # Real path is inside, but dropping ".." as text first names a file outside.
+        "way-in/../SKILL.md",
+    ],
+)
+def test_reading_anything_else_is_left_to_the_normal_rules(plugin, tmp_path, path):
+    assert ask_to_read(tmp_path / path, tmp_path, root=plugin) is None
