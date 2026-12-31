@@ -4,6 +4,19 @@ All notable changes to this project will be documented here.
 
 ## 2026-12-31
 
+### [5] — Set up buildmax and kermit in a repo with one command
+
+`/buildmax:setup` now prepares a repo for buildmax and its commit style in one go. It keeps the text that is already there, and running it again changes nothing. This is phase 3 of the buildmax v0.1.0 plan.
+
+Spec: buildmax-v0.1.0 (.nxtup/in progress/buildmax-v0.1.0.md)
+
+- `src/buildmax/setup_repo.py`: Added the setup, which creates `CHANGELOG.md` when it is missing and keeps one marked block in `CLAUDE.md`, and in `AGENTS.md` when that exists
+  - it checks everything before it writes, so a refusal changes nothing
+- `skills/setup/SKILL.md`: Added the `/buildmax:setup` command, which only the user can start
+- `skills/kermit/`: Added an unchanged copy of kermit v4.0.0, with its licence and version
+- `tests/test_setup.py`: Added 13 tests
+- Follow-up: Claude Code can ask for permission before it reads the bundled commit template
+
 ### [4] — Log every action, and never repeat a check that already passed
 
 Each feature now has a log of what was done, the outcome and how long it took. A check that passed is not run again on the same input, also on another branch, and the log shows the time that this saved. This is phase 2 of the buildmax v0.1.0 plan.
