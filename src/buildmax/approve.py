@@ -1,5 +1,7 @@
 """Records that the user approves the spec. Only the /buildmax:approve skill runs this file.
 
+The user types that command, or Claude starts the skill when the user says yes to a spec it showed.
+
 It always ends with success, because Claude Code would show a failed command as its own error.
 """
 

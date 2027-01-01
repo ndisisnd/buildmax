@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="LICENSE.md"><img alt="License: MIT" src="https://badgen.net/badge/license/MIT/blue"></a>
-  <img alt="Version 0.3.1" src="https://badgen.net/badge/version/0.3.1/8B5CF6">
+  <img alt="Version 0.3.2" src="https://badgen.net/badge/version/0.3.2/8B5CF6">
   <img alt="Claude Code plugin" src="https://badgen.net/badge/Claude%20Code/plugin/green">
 </p>
 
@@ -73,7 +73,7 @@ claude --plugin-dir /path/to/buildmax
 |---|---|
 | `/buildmax:setup` | Adds the commit rule, the test and lint tools, and the checks before each commit. |
 | `/buildmax:spec <idea>` | Writes a short spec with you: what it does, and how you can tell. |
-| `/buildmax:approve` | You approve the spec. Nothing is built before that. |
+| `/buildmax:approve` | You approve the spec. You can also just say so, such as "lgtm" or "let's go". Nothing is built before that. |
 | `/buildmax:build` | Builds it, has it reviewed, and opens a preview. Type it again to go on after a stop. |
 | `/buildmax:accept <results>` | You paste the results of the testing guide in the preview. When all steps pass, it ships. |
 | `/buildmax:small <change>` | A small change or bug fix without a spec, from request to preview. |

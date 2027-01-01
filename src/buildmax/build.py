@@ -207,7 +207,10 @@ def check_spec(common_dir, feature):
         )
     if found.waiting:
         waiting = spec.summary(found.parts, found.waiting)
-        raise StateError(f"Type /buildmax:approve first. You have not approved:\n{waiting}")
+        raise StateError(
+            "Ask the user to approve the spec first, in their own words or with "
+            f"/buildmax:approve. Not approved yet:\n{waiting}"
+        )
     root = spec.folder_of(common_dir, feature)
     needed = (*([found.path] if found.path else []), "prek.toml", ".cook")
     missing = git(root, "status", "--porcelain", "--", *needed).stdout.decode().splitlines()

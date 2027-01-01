@@ -277,10 +277,38 @@ def test_a_path_that_the_shell_could_change_is_left_to_the_user(tmp_path, path):
     assert not allow.is_allowed({**call, "agent_id": "a1", "agent_type": HELPER})
 
 
-def test_claude_opens_the_spec_step_itself_and_no_other_skill(tmp_path):
+def test_claude_opens_the_spec_step_itself(tmp_path):
     assert allowed("Skill", {"skill": "buildmax:spec", "args": "open a"}, tmp_path)
-    assert not allowed("Skill", {"skill": "buildmax:approve"}, tmp_path)
     assert not allowed("Skill", {"skill": "buildmax:spec"}, tmp_path, agent=HELPER)
+
+
+@pytest.mark.parametrize("given", [{}, {"args": ""}, {"args": "csv-export"}])
+def test_the_main_thread_alone_records_an_approval_without_a_question(tmp_path, given):
+    given = {"skill": "buildmax:approve", **given}
+    assert allowed("Skill", given, tmp_path)
+    assert not allowed("Skill", given, tmp_path, agent=HELPER)
+    call = {"tool_name": "Skill", "tool_input": given, "cwd": str(tmp_path)}
+    assert not allow.is_allowed({**call, "agent_id": "a1"})  # An agent without a type.
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        *('a"; rm x; echo "', "a; rm x", "$(rm x)", "`rm x`", "$HOME", "a > x", "a\nrm x"),
+        *("a\n", " ", "a b", "../a", "--help", "-a", "a-", "feat/a", "Csv"),
+    ],
+)
+def test_an_approval_with_anything_but_a_plain_name_is_left_to_the_user(tmp_path, args):
+    given = {"skill": "buildmax:approve", "args": args}
+    call = {"tool_name": "Skill", "tool_input": given, "cwd": str(tmp_path)}
+    assert not allow.is_allowed(call)
+
+
+@pytest.mark.parametrize("name", ["accept", "cancel", "retry", "restore", "setup"])
+def test_the_other_decisions_stay_with_the_user(tmp_path, name):
+    call = {"tool_name": "Skill", "tool_input": {"skill": f"buildmax:{name}"}, "cwd": str(tmp_path)}
+    assert not allow.is_allowed(call)
+    assert "\ndisable-model-invocation: true\n" in (ROOT / f"skills/{name}/SKILL.md").read_text()
 
 
 TIMER = f'{SCRIPTS}/progress.py" csv-export'

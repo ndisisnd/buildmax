@@ -4,6 +4,43 @@ All notable changes to this project will be documented here.
 
 ## 2027-01-01
 
+### [39] — Call this version 0.3.2
+
+buildmax now says that it is version 0.3.2.
+
+Spec: buildmax-v0.3.2 (.nxtup/done/buildmax-v0.3.2.md)
+
+- `.claude-plugin/plugin.json`, `pyproject.toml`, `uv.lock`, `README.md`: Changed the version from 0.3.1 to 0.3.2
+
+### [38] — Invite a plain yes wherever approval is asked
+
+When buildmax needs your approval, it now asks for it in your own words or with the command, and the README names both ways.
+
+Spec: buildmax-v0.3.2 (.nxtup/done/buildmax-v0.3.2.md)
+
+- `src/buildmax/build.py`: The refusal of an unapproved build says to ask the user
+- `src/buildmax/brief.py`: The refusal for a changed spec says to ask the user, and tells a helper to stop and report
+- `README.md`: The `/buildmax:approve` row names both ways
+- `tests/test_build.py`, `tests/test_helper.py`: Expect the new messages
+
+### [37] — Approve a spec in your own words
+
+After reading a spec, you can now reply "approved", "lgtm" or "let's go" and buildmax records the approval. It does not start the build, and the command still works.
+
+Spec: buildmax-v0.3.2 (.nxtup/in progress/buildmax-v0.3.2.md)
+
+- `skills/approve/SKILL.md`: Claude can now start the skill; the description says when it must and must not
+- `skills/spec/SKILL.md`: Ask for approval in any words, and say which replies are not a yes
+- `src/buildmax/allow.py`: No permission question for the main thread with no argument or a plain feature name
+- `src/buildmax/approve.py`: Opening comment
+- `tests/test_spec.py`, `tests/test_claude_code.py`: Tests for the above
+
+### [36] — Plan a change before building it
+
+Every change to how buildmax works is now planned with /nxtup before any file is edited.
+
+- `CLAUDE.md`: Added the "Planning" section
+
 ### [35] — Call this version 0.3.1
 
 buildmax now says that it is version 0.3.1.
