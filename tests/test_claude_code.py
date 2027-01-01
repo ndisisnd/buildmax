@@ -1,14 +1,16 @@
 """Runs the hook as Claude Code does: the command from hooks.json, with JSON on stdin."""
 
 import json
+import os
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
 
-from buildmax import allow, state
+from buildmax import allow, progress, state
 
 ROOT = Path(__file__).parents[1]
 
@@ -354,3 +356,26 @@ def test_anything_else_in_monitor_is_left_to_the_user(tmp_path, given):
     given = {"description": "Progress", "timeout_ms": 1800000, **given}
     call = {"tool_name": "Monitor", "tool_input": given, "cwd": str(tmp_path)}
     assert not allow.is_allowed(call)
+
+
+def test_the_watch_of_the_manifest_runs_as_a_direct_child(repo, tmp_path, monkeypatch):
+    manifest = json.loads((ROOT / ".claude-plugin/plugin.json").read_text())
+    [monitor] = manifest["experimental"]["monitors"]
+    assert "when" not in monitor  # It starts with the session.
+    assert monitor["command"].startswith("exec ")  # Else a shell would be its parent.
+    monkeypatch.setenv("CLAUDE_PID", str(os.getpid()))
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    monkeypatch.setattr(progress.tempfile, "tempdir", str(tmp_path))
+    command = ["/bin/sh", "-c", monitor["command"].replace("${CLAUDE_PLUGIN_ROOT}", str(ROOT))]
+    pipes = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE}
+    watch = subprocess.Popen(command, cwd=repo.folder, **pipes)
+    try:
+        end = time.monotonic() + 10
+        while not progress._is_watched(repo.common_dir):
+            assert time.monotonic() < end
+            time.sleep(0.01)
+    finally:
+        watch.terminate()  # As Claude Code does.
+        said = watch.communicate(timeout=10)
+    assert said == (b"", b"")
+    assert not progress._is_watched(repo.common_dir)

@@ -1,11 +1,20 @@
 {
   "name": "buildmax",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Takes web apps and tools from idea to live in three steps: spec, build, ship. Needs the cook skill, installed separately: github.com/ndisisnd/cook",
   "author": {
     "name": "Andy Chan"
   },
   "homepage": "https://github.com/ndisisnd/buildmax",
   "repository": "https://github.com/ndisisnd/buildmax",
-  "license": "MIT"
+  "license": "MIT",
+  "experimental": {
+    "monitors": [
+      {
+        "name": "progress",
+        "description": "buildmax progress",
+        "command": "exec python3 -I -S \"${CLAUDE_PLUGIN_ROOT}/src/buildmax/progress.py\" --watch"
+      }
+    ]
+  }
 }

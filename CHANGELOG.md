@@ -4,6 +4,47 @@ All notable changes to this project will be documented here.
 
 ## 2027-01-01
 
+### [42] — Call this version 0.3.3, after a real build of 55 minutes
+
+buildmax now says that it is version 0.3.3. In a real build with 55 minutes of work, all 11 progress updates appeared, with no expiry notice and no restart. This is phase 3, the last of the plan.
+
+Spec: buildmax-v0.3.3 (.nxtup/done/buildmax-v0.3.3.md)
+
+- `.claude-plugin/plugin.json`, `pyproject.toml`, `uv.lock`, `README.md`: Changed the version from 0.3.2 to 0.3.3
+- `README.md`: Changed what it says about the updates: they last as long as the work, except with `claude -p`
+- Tried in real sessions with Sonnet: updates paused at an open preview and at a decision, and went on after `/buildmax:retry`. A second, idle session in the same project got none
+- Tried: with `claude -p`, Claude started the timer as before. When Claude Code was killed, the watch ended within 4 seconds
+- Not tried in a real session: an update in the middle of a running turn with this version, two sessions that both work, and a computer that sleeps
+
+### [41] — Keep progress updates running for the whole session
+
+Progress updates now go on until the work is done, without the "Monitor expired" notice after 30 minutes. They pause while buildmax waits for you, and go on by themselves. With two sessions open in one project, only the one that does the work shows them. This is phase 2 of the plan, and no long real build has tried it yet.
+
+Spec: buildmax-v0.3.3 (.nxtup/in progress/buildmax-v0.3.3.md)
+
+- `.claude-plugin/plugin.json`: Added a monitor, which Claude Code starts with every session
+- `src/buildmax/progress.py`: Added the session watch, which shows each feature that its own session works on
+  - `work` prints the command of the 30-minute timer only where no session watch runs, as with `claude -p`. Such a timer ends when a watch starts, or when another session takes over
+  - The watch ends itself when Claude Code is killed. A fault in it is logged once, and the next `work` asks for the timer
+  - It holds its place in one empty file in the system's temporary folder, so it writes nothing in a project without buildmax
+- `src/buildmax/state.py`: Added the key `claude`, the process number of the session that does the work
+- `tests/test_progress.py`, `tests/test_claude_code.py`: Added tests of these
+- Follow-up: where Bash commands get another temporary folder than the watch, buildmax does not see the watch and asks for the timer as before
+
+### [40] — Prove that progress updates can outlive 30 minutes
+
+Progress updates will no longer stop with a "Monitor expired" notice after 30 minutes. A watch that belongs to the plugin itself turns out to last for the whole session. This is phase 1 of the plan, and changes no code yet.
+
+Spec: buildmax-v0.3.3 (.nxtup/in progress/buildmax-v0.3.3.md)
+
+- Tried in real sessions of Claude Code 2.1.358 with Haiku: a monitor declared by a plugin still printed at minute 40, with no expiry notice, and each line woke the idle main thread
+- `CLAUDE_PID` is the same in the monitor, the Bash tool, a skill's own command and hooks, also after `/clear`. It tells two sessions in one project apart. The session ID goes stale in the monitor after `/clear`
+- After leaving and resuming, one new monitor runs, with a new `CLAUDE_PID`
+- The monitor ends with the session, but not when Claude Code is killed: then its parent process changes, and it has to end itself
+- An idle main thread showed all 13 blocks. During a running turn this depends on the wording: 3 of 3 with the best one, in a small sample
+- Chosen: the plugin monitor, matched by `CLAUDE_PID`
+- Not tried: other models, other systems than macOS, and a computer that sleeps
+
 ### [39] — Call this version 0.3.2
 
 buildmax now says that it is version 0.3.2.
