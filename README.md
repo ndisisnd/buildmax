@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="LICENSE.md"><img alt="License: MIT" src="https://badgen.net/badge/license/MIT/blue"></a>
-  <img alt="Version 0.3.0" src="https://badgen.net/badge/version/0.3.0/8B5CF6">
+  <img alt="Version 0.3.1" src="https://badgen.net/badge/version/0.3.1/8B5CF6">
   <img alt="Claude Code plugin" src="https://badgen.net/badge/Claude%20Code/plugin/green">
 </p>
 

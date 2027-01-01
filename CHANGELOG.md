@@ -4,6 +4,14 @@ All notable changes to this project will be documented here.
 
 ## 2027-01-01
 
+### [35] — Call this version 0.3.1
+
+buildmax now says that it is version 0.3.1.
+
+Spec: buildmax-v0.3.1 (.nxtup/done/buildmax-v0.3.1.md)
+
+- `.claude-plugin/plugin.json`, `pyproject.toml`, `uv.lock`, `README.md`: Changed the version from 0.3.0 to 0.3.1
+
 ### [34] — Start every feature branch with feat/
 
 Every branch that buildmax makes for a feature now starts with feat/, such as feat/csv-export. The spec and the commands keep the short name, and features that are already open keep their old branch.
