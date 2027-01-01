@@ -254,6 +254,7 @@ def test_only_buildmax_scripts_run_without_a_question(tmp_path, command, main, h
         "a.py > b.py",
         "< a.py",
         "a.py\nrm x",
+        "\n'a.py' 'b.py'",
         '"a.py"',
         '"$(rm x)"',
         "src/*.py",

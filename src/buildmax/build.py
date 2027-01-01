@@ -35,9 +35,10 @@ GO_ON = (
     "agent has ended, until it tells you to stop."
 )
 START_FILES = (
-    "At the very end of a helper's prompt, add the paths of up to 8 files that matter most for its "
-    "part, each in single quotes, such as 'app/[id]/page.tsx'. Add only paths, and only of files "
-    "that you already know: never read code just for this. If you know none, add none."
+    "To a helper's command, add the paths of up to 8 files that matter most for its part, each in "
+    "single quotes, such as 'app/[id]/page.tsx'. Put them on the same line, after a space, directly "
+    "after its last word or the last ID: a new line would end the command. Add only paths, and only "
+    "of files that you already know: never read code just for this. If you know none, add none."
 )
 ROUNDS = 2  # Of the review, for each feature.
 SPLIT = os.path.join(spec.ROOT, "skills", "build", "split.md")
