@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="LICENSE.md"><img alt="License: MIT" src="https://badgen.net/badge/license/MIT/blue"></a>
-  <img alt="Version 0.3.2" src="https://badgen.net/badge/version/0.3.2/8B5CF6">
+  <img alt="Version 0.3.3" src="https://badgen.net/badge/version/0.3.3/8B5CF6">
   <img alt="Claude Code plugin" src="https://badgen.net/badge/Claude%20Code/plugin/green">
 </p>
 
@@ -81,7 +81,7 @@ claude --plugin-dir /path/to/buildmax
 | `/buildmax:cancel <ticket or finding> <reason>` | Drops work, or lets it pass a check. A leaked secret never passes. |
 | `/buildmax:restore` | Brings back the live version from before the last feature. |
 
-While buildmax works, it shows a short progress block: at the start of each step, every 5 minutes of work, and at the end. It says what is done, what happens now and what comes next. The updates stop while buildmax waits for you.
+While buildmax works, it shows a short progress block: at the start of each step, every 5 minutes of work, and at the end. It says what is done, what happens now and what comes next. The updates pause while buildmax waits for you, and last as long as the work does. Only in a `claude -p` run does Claude Code stop them after 10 minutes, and then Claude has to start them again.
 
 You can also just ask in plain words, such as "fix the total of an empty cart".
 

@@ -4,6 +4,18 @@ All notable changes to this project will be documented here.
 
 ## 2027-01-01
 
+### [42] — Call this version 0.3.3, after a real build of 55 minutes
+
+buildmax now says that it is version 0.3.3. In a real build with 55 minutes of work, all 11 progress updates appeared, with no expiry notice and no restart. This is phase 3, the last of the plan.
+
+Spec: buildmax-v0.3.3 (.nxtup/done/buildmax-v0.3.3.md)
+
+- `.claude-plugin/plugin.json`, `pyproject.toml`, `uv.lock`, `README.md`: Changed the version from 0.3.2 to 0.3.3
+- `README.md`: Changed what it says about the updates: they last as long as the work, except with `claude -p`
+- Tried in real sessions with Sonnet: updates paused at an open preview and at a decision, and went on after `/buildmax:retry`. A second, idle session in the same project got none
+- Tried: with `claude -p`, Claude started the timer as before. When Claude Code was killed, the watch ended within 4 seconds
+- Not tried in a real session: an update in the middle of a running turn with this version, two sessions that both work, and a computer that sleeps
+
 ### [41] — Keep progress updates running for the whole session
 
 Progress updates now go on until the work is done, without the "Monitor expired" notice after 30 minutes. They pause while buildmax waits for you, and go on by themselves. With two sessions open in one project, only the one that does the work shows them. This is phase 2 of the plan, and no long real build has tried it yet.

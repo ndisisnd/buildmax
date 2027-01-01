@@ -1,6 +1,6 @@
 {
   "name": "buildmax",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Takes web apps and tools from idea to live in three steps: spec, build, ship. Needs the cook skill, installed separately: github.com/ndisisnd/cook",
   "author": {
     "name": "Andy Chan"
