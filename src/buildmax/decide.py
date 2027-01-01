@@ -106,7 +106,11 @@ def judge(common_dir, feature, id, words, *, accept):
     if accept and finding.get("backup"):
         migrations.need_backup(words, id)
     # A review is not repeated, so there the user's word stays.
-    commit = None if id[:3] == "REV" else branches.head_of(common_dir, branches.ref(feature))
+    commit = (
+        None
+        if id[:3] == "REV"
+        else branches.head_of(common_dir, branches.ref(state.branch_of(feature, current)))
+    )
     with change(common_dir, feature) as current:
         finding = current["review"]["findings"][id]
         finding.update({"accepted": words, "commit": commit} if accept else {"fix": True})

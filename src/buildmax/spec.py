@@ -1,7 +1,7 @@
 """The spec of a feature: opens the feature, checks its file, and finds what is not approved yet.
 
 The /buildmax:spec skill runs this file. The spec of the feature `csv-export` is in
-docs/specs/csv-export.md, on the branch `csv-export`.
+docs/specs/csv-export.md, on the branch `feat/csv-export`.
 """
 
 import os
@@ -37,7 +37,7 @@ Checked = namedtuple("Checked", "path parts problems blocking waiting")
 
 
 def open_feature(folder, name, **more):
-    """Open a feature on a branch of the same name, and return the path of its spec."""
+    """Open a feature on the branch `feat/<name>`, and return the path of its spec."""
     common_dir, branch = place(folder)
     features = state.load(common_dir)
     known = features.get(name, {})
@@ -56,13 +56,18 @@ def open_feature(folder, name, **more):
         )
     if git(folder, "rev-parse", "-q", "--verify", "HEAD").returncode:
         raise StateError("This project has no commits yet. Make the first one, then try again.")
-    if branch != name:
+    own = f"feat/{name}"
+    if branch != own:
         # What is not committed yet comes along, unchanged.
-        made = git(folder, "switch", "-q", "-c", name)
+        made = git(folder, "switch", "-q", "-c", own)
         if made.returncode:
-            raise StateError(f"The branch {name} was not made. {made.stderr.decode().strip()}")
-    main = {"main": branch} if branch not in ("", name) else {}
-    state.create(common_dir, name, **{**main, **more})
+            raise StateError(f"The branch {own} was not made. {made.stderr.decode().strip()}")
+    # The commit checks run from a copy, and an older one does not know this kind of branch.
+    from buildmax import prek  # noqa: PLC0415 - it uses this module.
+
+    prek.refresh(common_dir)
+    main = {"main": branch} if branch not in ("", own) else {}
+    state.create(common_dir, name, branch=own, **{**main, **more})
     log.add(common_dir, name, "open spec", "passed")
     return spec_path(common_dir, name)
 
@@ -72,7 +77,8 @@ def check_name(features, name):
         raise StateError("A feature's name has small letters, digits and single hyphens only.")
     if name in features:
         raise StateError(
-            f"The feature {name} is open already. Change its spec on the branch {name}."
+            f"The feature {name} is open already. Change its spec on the branch "
+            f"{state.branch_of(name, features[name])}."
         )
 
 
@@ -86,11 +92,10 @@ def place(folder):
 
 def spec_path(common_dir, feature):
     """Return the path of the spec in the worktree that has the feature's branch."""
-    found = worktrees(common_dir).get(feature)
+    branch = state.branch_of(feature, state.load(common_dir).get(feature, {}))
+    found = worktrees(common_dir).get(branch)
     if not found:
-        raise StateError(
-            f"The branch {feature} is not in use now. Run `git switch {feature}` first."
-        )
+        raise StateError(f"The branch {branch} is not in use now. Run `git switch {branch}` first.")
     return os.path.join(found[0][len("worktree ") :], SPECS, f"{feature}.md")
 
 

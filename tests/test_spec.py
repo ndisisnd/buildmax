@@ -135,13 +135,17 @@ def test_a_new_feature_gets_its_branch_and_loses_no_work(repo):
 
     assert str(repo.folder / "docs/specs/csv-export.md") in shown
     assert (ROOT / "skills/spec/template.md").read_text() in shown
-    assert branch(repo) == "csv-export"
+    assert branch(repo) == "feat/csv-export"
     saved = state.load(repo.common_dir)
     del saved["csv-export"]["progress"]
-    assert saved == {"csv-export": {"step": "spec", "tickets": {}, "main": "main"}}
+    entry = {"step": "spec", "tickets": {}, "branch": "feat/csv-export", "main": "main"}
+    assert saved == {"csv-export": entry}
     assert (repo.folder / "first").read_text() == "changed"
     assert (repo.folder / "notes").read_text() == "new"
     assert logged(repo, "csv-export") == [("open spec", "passed")]
+    assert str(repo.folder / "docs/specs/csv-export.md") == spec.spec_path(
+        repo.common_dir, "csv-export"
+    )
 
 
 def test_a_feature_opens_in_a_linked_worktree(repo, tmp_path):
@@ -158,9 +162,19 @@ def test_a_spec_that_exists_already_is_changed_and_not_written_again(repo):
     assert list(state.load(repo.common_dir)) == ["feature"]
 
 
+def test_a_branch_named_feat_stops_the_opening_and_says_why(repo):
+    repo.git("branch", "-m", "main")
+    repo.git("branch", "feat")
+    shown = run_spec(repo.folder, "open", "csv")
+    assert "feat/csv was not made" in shown
+    assert "refs/heads/feat" in shown  # Git names the branch that is in the way.
+    assert branch(repo) == "main"
+    assert state.load(repo.common_dir) == {}
+
+
 def test_a_feature_that_cannot_be_opened_changes_nothing(repo, tmp_path):
-    repo.git("branch", "taken")
-    assert "taken" in run_spec(repo.folder, "open", "taken")
+    repo.git("branch", "feat/taken")
+    assert "feat/taken" in run_spec(repo.folder, "open", "taken")
     assert "small letters" in run_spec(repo.folder, "open", "../CSV")
     assert state.load(repo.common_dir) == {}
 

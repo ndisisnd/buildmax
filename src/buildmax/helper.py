@@ -247,7 +247,7 @@ def finish(work, message):
         *(work.common_dir, work.feature, "merge ticket", "passed", done, work.id, seconds), **lines
     )
     return (
-        f"Finished: {done} are on the branch {work.feature}. Code +{lines['added']} "
+        f"Finished: {done} are on the branch {work.branch}. Code +{lines['added']} "
         f"-{lines['removed']}, tests +{lines['tests_added']} -{lines['tests_removed']}."
     )
 
@@ -370,11 +370,11 @@ def _commit(work, message, own=(".",)):
 
 def _merge(work):
     """Move the feature branch to the ticket's last commit. Return False when it has other work."""
-    feature, ticket = (f"refs/heads/{name}" for name in (work.feature, work.ticket["branch"]))
+    feature, ticket = (f"refs/heads/{name}" for name in (work.branch, work.ticket["branch"]))
     if not branches.is_ancestor(work.folder, feature, ticket):
         return False
     Work(work.common_dir, work.feature, work.id)  # It could be cancelled in the meantime.
-    made = branches.forward(work.common_dir, work.feature, ticket)
+    made = branches.forward(work.common_dir, work.branch, ticket)
     if made.returncode and branches.is_ancestor(work.folder, feature, ticket):
         raise StateError(
             f"The work is safe on the branch {work.ticket['branch']}, but it could not be merged. "
@@ -386,16 +386,16 @@ def _merge(work):
 
 def _take_in_others(work):
     """Merge what other tickets added to the feature branch into this ticket."""
-    text = f"🔧 chore: take in the newest {work.feature}"
+    text = f"🔧 chore: take in the newest {work.branch}"
     before = work.git("rev-parse", "HEAD").strip()
-    work.git("merge", "-q", "-m", text, f"refs/heads/{work.feature}", ok=(0, 1))
+    work.git("merge", "-q", "-m", text, f"refs/heads/{work.branch}", ok=(0, 1))
     both = work.git("diff", "--name-only", "--diff-filter=U").split("\n")[:-1]
     if both:
         raise StateError(
             f"Another ticket changed the same lines in {', '.join(both)}. Resolve that in the files, "
             "so that both tickets keep what they need. Then run `finish` again."
         )
-    work.since = work.git("merge-base", "HEAD", f"refs/heads/{work.feature}").strip()
+    work.since = work.git("merge-base", "HEAD", f"refs/heads/{work.branch}").strip()
     head = work.git("rev-parse", "HEAD").strip()
     work.save(commit=head, tests=work.hashes(work.ticket.get("tests", {})))
     branches.install_changed(work.folder, before)

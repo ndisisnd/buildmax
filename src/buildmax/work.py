@@ -27,10 +27,11 @@ class Work:
         self.small = "small" in current
         found = current.get("review", {}).get("findings", {})
         self.findings = {name: found[name] for name in self.criteria if name in found}
-        self.whole = self.ticket["branch"] == feature
+        self.branch = state.branch_of(feature, current)
+        self.whole = self.ticket["branch"] == self.branch
         self.large = self.ticket["size"] == "large"
         self.folder = branches.ticket_folder(common_dir, self.ticket["branch"])
-        self.since = self.git("merge-base", "HEAD", f"refs/heads/{feature}").strip()
+        self.since = self.git("merge-base", "HEAD", f"refs/heads/{self.branch}").strip()
 
     @property
     def turn(self):

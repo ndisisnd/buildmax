@@ -341,13 +341,14 @@ def test_a_repair_must_make_the_unreliable_test_reliable(feature, monkeypatch):
         feature.build.finish("R1", message="x")
 
 
-def test_with_tickets_a_repair_has_a_branch_of_its_own(opened):
-    feature = Feature(opened(SMALL, [planned(*ALL)]))
+@pytest.mark.parametrize("branch", [None, "feat/feature"])  # None: as 0.3.0 opened it.
+def test_with_tickets_a_repair_has_a_branch_of_its_own(opened, branch):
+    feature = Feature(opened(SMALL, [planned(*ALL)], branch=branch))
     feature.commit(shop=CODE)
     feature.built()
     feature.report(UNUSED)
     assert "brief R1 feature" in feature.next()
-    assert feature.build.ticket("R1")["branch"] == "feature-R1"
+    assert feature.build.ticket("R1")["branch"] == f"{branch or 'feature'}-R1"
     feature.repair(show=1)
     assert "def spare" not in (feature.repo.folder / "shop.py").read_text()
 

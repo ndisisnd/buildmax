@@ -751,3 +751,17 @@ def test_a_helper_that_ends_without_finishing_counts_as_a_try(opened, capsys):
     assert "3 tries failed" in build_.ticket()["stopped"]
     decide.main("retry", "T1")
     assert helper.main("brief", "T1", "feature") == 0
+
+
+def test_with_tickets_each_branch_starts_with_feat_and_each_folder_stays_short(opened):
+    tickets = [planned("CSV-1.1"), planned("CSV-1.2", "CSV-1.3")]
+    build = opened(tickets=tickets, branch="feat/feature")
+    with state.change(*build.where) as current:
+        current["tickets"]["T2"]["criteria"] = ["CSV-1.3"]  # Only wording, so no test first.
+    build.write({"label.txt": "Download"}, "T2")
+
+    assert build.ticket("T2")["branch"] == "feat/feature-T2"
+    folder = branches.ticket_folder(build.repo.common_dir, "feat/feature-T2")
+    assert folder.endswith("repo-tickets/feature-T2")
+    assert "are on the branch feat/feature." in build.finish("T2")
+    assert (build.repo.folder / "label.txt").exists()

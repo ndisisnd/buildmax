@@ -12,7 +12,7 @@ def refusal(path, by_helper):
         return None
     for common_dir in common_dirs(path):
         features = load(common_dir).items()
-        building = [branch for branch, feature in features if feature["step"] == "build"]
+        building = [name for name, feature in features if feature["step"] == "build"]
         if building:
             return (
                 f"buildmax: a build is open ({', '.join(building)}), so the main thread does not "

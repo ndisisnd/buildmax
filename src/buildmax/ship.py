@@ -43,8 +43,17 @@ TIMEOUT = 120  # Seconds for the remote.
 Problem = namedtuple(
     "Problem", "kind what more criteria repair keys how", defaults=("", (), True, {}, "")
 )
+
+
 # main: the commit of the main branch. name: what that branch is called.
-Place = namedtuple("Place", "common_dir feature folder current name main")
+class Place(namedtuple("Place", "common_dir feature folder current name main")):
+    """The feature that is shipped. name and main: of the main branch."""
+
+    __slots__ = ()
+
+    @property
+    def branch(self):
+        return state.branch_of(self.feature, self.current)
 
 
 def go_on(common_dir, feature, folder):
@@ -337,7 +346,7 @@ def _open_pull(here, remote, text, lines, let):
     """
     if not is_github(here.folder, remote):
         return ""
-    known = ("list", "--head", here.feature, "--state", "open", "--json", "url", "--jq", ".[].url")
+    known = ("list", "--head", here.branch, "--state", "open", "--json", "url", "--jq", ".[].url")
     try:
         url = github(here.folder, *known)
     except hosts.HostError as reason:
@@ -347,7 +356,7 @@ def _open_pull(here, remote, text, lines, let):
             f"sent, because GitHub cannot be used: {reason} After that, type `/buildmax:build`."
         ) from None
     progress.work(here.common_dir, here.feature, "merge", "the pull request opens")
-    ask_remote(here.folder, "push", "-q", remote, f"HEAD:refs/heads/{here.feature}")
+    ask_remote(here.folder, "push", "-q", remote, f"HEAD:refs/heads/{here.branch}")
     head, summary, bullets = changelog.parts(text)
     body = [summary, "## Acceptance", "\n".join(_acceptance(here))]
     body += ["## Checks", "\n".join(f"- {line}" for line in lines)]
@@ -360,7 +369,7 @@ def _open_pull(here, remote, text, lines, let):
         try:
             if url:
                 github(here.folder, "edit", url, *words)
-            made = ("create", "--base", here.name, "--head", here.feature, *words)
+            made = ("create", "--base", here.name, "--head", here.branch, *words)
             url = url or github(here.folder, *made)
         except hosts.HostError as reason:
             raise StateError(

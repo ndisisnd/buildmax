@@ -2,7 +2,7 @@
 
 The /buildmax:build skill runs this file. Tickets are off unless the user turns them on. Then one
 ticket stands for the whole feature, and its branch is the feature's own. With tickets on, ticket T1
-of the feature `csv-export` is built on the branch `csv-export-T1`.
+of the feature `csv-export` is built on the branch `feat/csv-export-T1`.
 """
 
 import fcntl
@@ -155,7 +155,7 @@ def is_let_pass(common_dir, feature, current, finding):
     """Return whether the user let this problem pass, for the code as it is now."""
     commit = finding.get("commit")
     return "accepted" in finding and not (
-        commit and changed_code(common_dir, current, commit, ref(feature))
+        commit and changed_code(common_dir, current, commit, ref(state.branch_of(feature, current)))
     )
 
 
@@ -172,7 +172,8 @@ def to_build(current, parts=None):
 
 def _whole(common_dir, feature, left):
     """Return the one ticket of a build with tickets off. Its folder is the project itself."""
-    folder = ticket_folder(common_dir, feature)
+    branch = state.branch_of(feature, state.load(common_dir)[feature])
+    folder = ticket_folder(common_dir, branch)
     refuse_uncommitted(folder)
     return {
         "status": "building",
@@ -181,7 +182,7 @@ def _whole(common_dir, feature, left):
         "after": [],
         "size": "small",
         "reason": "Tickets are off.",
-        "branch": feature,
+        "branch": branch,
         "base": ask_git(folder, "rev-parse", "HEAD").stdout.strip(),
         "started": time.time(),
     }
@@ -322,7 +323,8 @@ def next_steps(common_dir, feature, guide=None):
         action = "code" if ready and ticket.get("turn") != "judge" else "brief"
         prompt = f"Run this first, and do what it prints: {HELPER} {action} {id} {feature}"
         agent = "the agent `buildmax:helper` with this prompt"
-        if ticket.get("branch") != feature or id[0] == "R" or "small" in current:
+        own = state.branch_of(feature, current)
+        if ticket.get("branch") != own or id[0] == "R" or "small" in current:
             return f"{shown}start {agent}:\n   {prompt}"
         return (
             "Read the spec, and split what is not built yet between as few helpers as make sense. "
@@ -388,7 +390,9 @@ def _review(common_dir, feature, current, lines, guide):
         )
     newer = ["all"]
     if "commit" in review:
-        newer = changed_code(common_dir, current, review["commit"], ref(feature))
+        newer = changed_code(
+            common_dir, current, review["commit"], ref(state.branch_of(feature, current))
+        )
     if newer and not last and "small" not in current:
         return under(progress.work(common_dir, feature), lines) + (
             f"\nAll is built. Round {review['rounds'] + 1} of the review: start the agent "
@@ -435,6 +439,7 @@ def _add_repair(common_dir, feature, findings):
     """Add one ticket for these findings, on the feature's own branch when tickets are off."""
     with change(common_dir, feature) as current:
         tickets = current["tickets"]
+        branch = state.branch_of(feature, current)
         ticket = {
             "status": "todo",
             "title": "Repairs",
@@ -445,10 +450,10 @@ def _add_repair(common_dir, feature, findings):
         }
         # Also where a conflict with the main branch waits in its folder.
         if findings[0].startswith("MRG") or all(
-            other.get("branch") == feature for other in tickets.values()
+            other.get("branch") == branch for other in tickets.values()
         ):
-            base = ask_git(common_dir, "rev-parse", ref(feature)).stdout.strip()
-            ticket.update(status="building", branch=feature, base=base, started=time.time())
+            base = ask_git(common_dir, "rev-parse", ref(branch)).stdout.strip()
+            ticket.update(status="building", branch=branch, base=base, started=time.time())
         tickets[f"R{sum(id[0] == 'R' for id in tickets) + 1}"] = ticket
 
 
@@ -484,13 +489,15 @@ def resume(common_dir, feature):
     """
     with change(common_dir, feature) as current:
         left = to_build(current)
+        own_branch = state.branch_of(feature, current)
         for id, ticket in current["tickets"].items():
-            if ticket.get("branch") == feature and id[0] == "T":  # It follows the spec's changes.
+            # The one ticket of a build with tickets off follows the spec's changes.
+            if ticket.get("branch") == own_branch and id[0] == "T":
                 own = [name for name in left if name in current["approved"]]
                 ticket.update(status="building" if own else "done", criteria=own)
             elif id[0] == "R" and not _of(ticket, left):  # The user accepted all of its findings.
                 ticket["status"] = "done"
-            if ticket.get("branch") == feature:
+            if ticket.get("branch") == own_branch:
                 continue
             if ticket["status"] != "building":
                 continue
@@ -500,7 +507,7 @@ def resume(common_dir, feature):
                     f"Its branch {ticket['branch']} is gone, so it is not known if its work was "
                     "merged. Try again builds it anew."
                 )
-            elif tip != ticket["base"] and is_ancestor(common_dir, tip, ref(feature)):
+            elif tip != ticket["base"] and is_ancestor(common_dir, tip, ref(own_branch)):
                 finish_ticket(current, id)
             elif ticket.get("turn") == "disputed":  # The next helper judges the changed tests.
                 ticket["turn"] = "judge"
@@ -586,7 +593,9 @@ def _run(action, common_dir, feature, said):
     if (
         action in ("check", "split")
         and current["step"] == "build"
-        and any(ticket.get("branch") != feature for ticket in tickets.values())
+        and any(
+            ticket.get("branch") != state.branch_of(feature, current) for ticket in tickets.values()
+        )
     ):
         print(f"The tickets of {feature}:\n\n{show(tickets)}\n\nNext: {begin(common_dir, feature)}")
     elif action == "check" and (current["step"] == "ship" or not to_build(current)):

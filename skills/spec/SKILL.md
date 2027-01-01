@@ -16,7 +16,7 @@ SCRIPT below stands for `python3 -I -S "${CLAUDE_PLUGIN_ROOT}/src/buildmax/spec.
 ## 1. Write
 
 - Read the code and the specs in `docs/specs` that the feature touches. Take the real names and limits from them.
-- A new feature: run `SCRIPT open <name>`, with a short name such as `csv-export`. It makes the branch, and prints the path and the format. When it refuses, do what it says.
+- A new feature: run `SCRIPT open <name>`, with a short name such as `csv-export`. It makes the branch `feat/<name>`, and prints the path and the format. When it refuses, do what it says.
 - A change to an open feature: edit its spec. Keep the ID of a criterion that you change. A new one gets the next free number. To drop one, set its severity to Retired and leave the row.
 - One objective per spec. Tell the user when their idea needs two.
 - Severity is what a failure does to users. Critical: loses or exposes data or money, or blocks the main use. Major: breaks a main use that has a way around, or shows most users something wrong. Minor: breaks an edge case. Trivial: only looks or wording.

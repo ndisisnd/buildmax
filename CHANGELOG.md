@@ -4,6 +4,36 @@ All notable changes to this project will be documented here.
 
 ## 2027-01-01
 
+### [35] — Call this version 0.3.1
+
+buildmax now says that it is version 0.3.1.
+
+Spec: buildmax-v0.3.1 (.nxtup/done/buildmax-v0.3.1.md)
+
+- `.claude-plugin/plugin.json`, `pyproject.toml`, `uv.lock`, `README.md`: Changed the version from 0.3.0 to 0.3.1
+
+### [34] — Start every feature branch with feat/
+
+Every branch that buildmax makes for a feature now starts with feat/, such as feat/csv-export. The spec and the commands keep the short name, and features that are already open keep their old branch.
+
+Spec: buildmax-v0.3.1 (.nxtup/in progress/buildmax-v0.3.1.md)
+
+- `src/buildmax/state.py`: Added the branch of a feature to the saved state
+- `src/buildmax/spec.py`, `small.py`, `branches.py`: Changed the branches that are made to `feat/<name>`, with short folder names
+- `src/buildmax/build.py`, `checks.py`, `decide.py`, `helper.py`, `release.py`, `ship.py`, `work.py`: Changed each git call to use the branch and not the name
+- `src/buildmax/guard.py`, `log.py`, `skills/spec/SKILL.md`: Updated the wording
+- `tests/`: Added tests of tickets, repairs, small changes, shipping and the pull request on `feat/` branches
+
+### [33] — Refresh a project's commit checks when a feature opens
+
+Opening a feature now brings the project's copy of the commit checks up to date, so that nobody has to run setup again after updating buildmax.
+
+Spec: buildmax-v0.3.1 (.nxtup/in progress/buildmax-v0.3.1.md)
+
+- `src/buildmax/prek.py`: Added a refresh of the copy, for projects that have one
+- `src/buildmax/spec.py`: Changed opening a feature, which now refreshes the copy
+- `tests/test_setup.py`: Added tests with and without a copy
+
 ### [32] — Remove the sign-in note for a private repo
 
 The README no longer tells people to sign in to GitHub to install buildmax, because the repo is now public.
