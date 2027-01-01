@@ -4,6 +4,20 @@ All notable changes to this project will be documented here.
 
 ## 2027-01-01
 
+### [40] — Prove that progress updates can outlive 30 minutes
+
+Progress updates will no longer stop with a "Monitor expired" notice after 30 minutes. A watch that belongs to the plugin itself turns out to last for the whole session. This is phase 1 of the plan, and changes no code yet.
+
+Spec: buildmax-v0.3.3 (.nxtup/in progress/buildmax-v0.3.3.md)
+
+- Tried in real sessions of Claude Code 2.1.358 with Haiku: a monitor declared by a plugin still printed at minute 40, with no expiry notice, and each line woke the idle main thread
+- `CLAUDE_PID` is the same in the monitor, the Bash tool, a skill's own command and hooks, also after `/clear`. It tells two sessions in one project apart. The session ID goes stale in the monitor after `/clear`
+- After leaving and resuming, one new monitor runs, with a new `CLAUDE_PID`
+- The monitor ends with the session, but not when Claude Code is killed: then its parent process changes, and it has to end itself
+- An idle main thread showed all 13 blocks. During a running turn this depends on the wording: 3 of 3 with the best one, in a small sample
+- Chosen: the plugin monitor, matched by `CLAUDE_PID`
+- Not tried: other models, other systems than macOS, and a computer that sleeps
+
 ### [39] — Call this version 0.3.2
 
 buildmax now says that it is version 0.3.2.
