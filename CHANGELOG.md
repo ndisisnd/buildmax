@@ -4,6 +4,14 @@ All notable changes to this project will be documented here.
 
 ## 2027-01-01
 
+### [30] — Call this version 0.3.0
+
+buildmax now says that it is version 0.3.0. It still called itself 0.1.0, although version 0.2.0 was merged and 0.3.0 is built.
+
+Spec: buildmax-v0.3.0 (.nxtup/done/buildmax-v0.3.0.md)
+
+- `.claude-plugin/plugin.json`, `pyproject.toml`, `uv.lock`: Changed the version from 0.1.0 to 0.3.0
+
 ### [29] — Show how far shipping is, and let a cancel take the go-ahead back
 
 Shipping now shows the same progress block, and says if the last checks, the merge or the new version going online is what runs now. A cancel during shipping stops it, as long as the merge has not begun. This is phase 5, the last one of the plan.
