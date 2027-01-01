@@ -4,6 +4,32 @@ All notable changes to this project will be documented here.
 
 ## 2027-01-01
 
+### [24] — Keep the start files on the helper's command line, and measure real builds
+
+Trial builds showed that the main agent could put the file names on a new line, which stopped the helper before it began. The instruction now rules that out, and it did not happen again. In a very small app, start files make no clear difference to speed: the gain is for larger projects, as in the benchmark. This is phase 4, the last of the plan.
+
+Spec: buildmax-v0.2.0 (.nxtup/done/buildmax-v0.2.0.md)
+
+- `src/buildmax/build.py`: Fixed the instruction, which now says that the paths stay on the line of the command
+- `tests/test_claude_code.py`: Added the case of paths on a second line, which is still left to the user
+- Measured before start files (entry 16, 4 builds, other jobs): a helper read for 7.6 s (2,060 lines, 14 of them again, 0.9 failed tries)
+- Measured on one small app, for each helper: 4.5 s before (5 builds, 8 helpers, 131 lines) and 4.3 s after (6 builds, 8 helpers, 140 lines). Both had no line read again and no failed try. This is no clear gain
+- Measured: 7 of these 8 helpers got start files, all on the right line. They changed 24 of the 34 named files, and only one changed file that existed was not named
+- Follow-up: in about half of the builds, before and after, the app's download test passed only at the second try, which led to a repair. The cause is not known
+
+### [23] — Start helpers from the files that are already known
+
+When the main agent already knows which files matter, it now passes them on, and the helper starts from those with a list of what each file holds. In a benchmark on a large app, helpers finished reading in 27% less time and overlooked no more files than before. This is phase 3 of the plan.
+
+Spec: buildmax-v0.2.0 (.nxtup/in progress/buildmax-v0.2.0.md)
+
+- `src/buildmax/outline.py`: Added the section "Start here, not a limit", with the functions and classes of each file and their lines, for TypeScript, JavaScript and Python
+- `src/buildmax/brief.py`, `helper.py`: Added paths to `brief` and `code`. A path that does not exist or lies outside the project is left out
+- `src/buildmax/build.py`, `skills/build/SKILL.md`: Added the instruction to name up to 8 files that the main agent already knows, and never to read code just for this
+- `src/buildmax/allow.py`: Changed the permission hook to allow paths, in single quotes where needed, only when a helper starts
+- `tests/test_helper.py`, `test_claude_code.py`, `test_build.py`: Added tests of these
+- Measured: 15 runs each with Sonnet 5.6. Reading took 24.7 s with start files and 34.0 s without, with 1,587 and 1,751 lines, and 3 and 5 of 48 files missed. The instruction to read in one step, by itself, showed no gain this time (35.1 s)
+
 ### [22] — Prove Vercel on a real account
 
 A small app went live on a real Vercel account, with its next preview online, a broken version caught and taken back, and a new version after that. The trial showed five faults, which are repaired. The most important one: a release after a restore was called failed, although it was live.

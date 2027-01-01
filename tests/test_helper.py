@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from conftest import FILES, SMALL, SPEC, STAND_IN, Build, planned
 
-from buildmax import branches, build, decide, helper, run_tests, scans, state
+from buildmax import branches, build, decide, helper, outline, run_tests, scans, state
 from buildmax.state import StateError
 
 TESTS = """
@@ -53,6 +53,90 @@ def test_the_brief_holds_all_that_a_helper_needs(opened):
         helper.brief(build.work())
 
 
+WEB = """import x from 'y'
+export const load = async () => {}
+export default function Page() {
+  if (x) {
+  }
+}
+class A {
+  run(a) {
+  }
+}
+"""
+PYTHON = "class Box:\n    def size(self):\n        pass\n\n\nasync def go():\n    pass\n"
+
+
+def test_a_brief_starts_from_the_files_that_are_named_in_any_way(opened, capsys):
+    build_ = opened()
+    top, folder = build_.repo.folder, Path(build_.work().folder)
+    (folder / "app/[id]").mkdir(parents=True)
+    build_.write({"app/[id]/page.tsx": WEB, "box.py": PYTHON, "main.go": "func main() {}\n"})
+    (folder / "broken.py").write_bytes(b"\xff\x00\n")
+    (folder / "locked.py").write_text("def x(): pass\n")
+    (folder / "locked.py").chmod(0)
+    # A full path in the project means the file in the folder of the ticket.
+    (top / "box.py").write_text("")
+    names = ("app/[id]/page.tsx,", str(top / "box.py"), str(folder / "main.go"))
+    helper.main("brief", "T1", "feature", *names, "broken.py", "locked.py")
+    assert (
+        """
+
+Start here, not a limit:
+- app/[id]/page.tsx
+  load:2, Page:3, A:7, run:8
+- box.py
+  Box:1, size:2, go:6
+- main.go
+- broken.py
+- locked.py
+
+Criteria"""
+        in capsys.readouterr().out
+    )
+
+
+def test_the_outline_needs_no_semicolons(tmp_path):
+    (tmp_path / "a.ts").write_text("""export function one() {
+  go(1)
+}
+class Two {
+  async run(
+    a: string,
+  ) {
+    go(a)
+  }
+}
+export const three = () => {
+}
+""")
+    shown = outline.start_here(tmp_path, ["a.ts"])
+    assert shown.endswith("\n  one:1, Two:4, run:5, three:11")
+
+
+def test_a_start_file_that_is_not_in_the_project_is_left_out(opened, tmp_path, capsys):
+    work = opened().work()
+    outside = tmp_path / "secret.py"
+    outside.write_text("def secret(): pass\n")
+    Path(work.folder, "out.py").symlink_to(outside)
+    Path(work.folder, "way").symlink_to(tmp_path)
+    up = os.path.relpath(outside, work.folder)
+    none = ("gone.py", "docs", "", "out.py", "way/secret.py", up, str(outside))
+    assert helper.main("brief", "T1", "feature", *none) == 0
+    assert capsys.readouterr().out == helper.brief(work) + "\n"
+    assert "Start here" not in helper.brief(work)
+
+
+def test_start_files_are_told_apart_from_criteria(opened, capsys):
+    opened(tickets=None)
+    helper.main("brief", "T1", "feature", "CSV-1.1,", "CSV-1.3", "pytest.ini", "docs/gone-1.1.md")
+    shown = capsys.readouterr().out
+    assert "limit:\n- pytest.ini\n\nCriteria" in shown
+    assert " finish T1 feature CSV-1.1 CSV-1.3 <<" in shown
+    with pytest.raises(StateError, match=r"Not in ticket T1: CSV-9\.1"):
+        helper.main("brief", "T1", "feature", "CSV-9.1", "pytest.ini")
+
+
 def test_a_large_ticket_has_one_helper_for_the_tests_and_one_for_the_code(opened):
     build_ = opened(SPEC)
     with pytest.raises(StateError, match="No failing test"):
@@ -72,7 +156,8 @@ def test_a_large_ticket_has_one_helper_for_the_tests_and_one_for_the_code(opened
     with pytest.raises(StateError, match="Another helper goes on"):
         build_.finish()
     assert " code T1 feature" in build.next_steps(*build_.where)
-    second = helper.take_over(build_.work())
+    second = helper.take_over(build_.work(), ["test_lines.py"])
+    assert "- test_lines.py\n  test_csv_1_1_gives_every_payment:4, " in second
     assert "Write a test" not in second
     assert "which another helper wrote: test_lines.py. Change one only" in second
     assert " finish T1" in second

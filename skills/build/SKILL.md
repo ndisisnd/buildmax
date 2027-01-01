@@ -11,7 +11,7 @@ Do what the text above says comes next. When it names nothing to do, show it to 
 
 Agents write, run and review all code and tests. You never do, also not by a shell command. Only the user turns tickets on or off, by saying so.
 
-- Start all the agents that it names in one message, with the Agent tool and the prompt as it is printed.
+- Start all the agents that it names in one message, with the Agent tool and the prompt as it is printed. Only a helper's prompt gets something added: the paths of files that you already know, as the text says.
 - Each time an agent reports, run this alone, without `cd`, with the name of the spec's feature and a timeout of 10 minutes. It says what comes next. Leave an agent that still works alone.
 
 ```
