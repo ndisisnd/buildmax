@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from conftest import Programs
 
-from buildmax import log
+from buildmax import log, spec
 
 ROOT = Path(__file__).parents[1]
 SKILL = (ROOT / "skills/setup/SKILL.md").read_text()
@@ -624,3 +624,19 @@ def test_the_bundled_kermit_is_complete():
     assert named
     for name in named | {"LICENSE.md", "VERSION.md"}:
         assert (kermit / name).is_file(), name
+
+
+def test_opening_a_feature_brings_an_older_copy_of_the_checks_up_to_date(repo):
+    setup(repo.folder)
+    copy = Path(repo.common_dir, "buildmax/code/buildmax/checks.py")
+    copy.write_text("older")
+
+    spec.open_feature(str(repo.folder), "csv")
+
+    assert copy.read_bytes() == (ROOT / "src/buildmax/checks.py").read_bytes()
+
+
+def test_opening_a_feature_gives_a_project_without_a_copy_of_the_checks_none(repo):
+    spec.open_feature(str(repo.folder), "csv")
+
+    assert not Path(repo.common_dir, "buildmax/code").exists()

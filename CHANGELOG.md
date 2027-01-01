@@ -4,6 +4,16 @@ All notable changes to this project will be documented here.
 
 ## 2027-01-01
 
+### [33] — Refresh a project's commit checks when a feature opens
+
+Opening a feature now brings the project's copy of the commit checks up to date, so that nobody has to run setup again after updating buildmax.
+
+Spec: buildmax-v0.3.1 (.nxtup/in progress/buildmax-v0.3.1.md)
+
+- `src/buildmax/prek.py`: Added a refresh of the copy, for projects that have one
+- `src/buildmax/spec.py`: Changed opening a feature, which now refreshes the copy
+- `tests/test_setup.py`: Added tests with and without a copy
+
 ### [32] — Remove the sign-in note for a private repo
 
 The README no longer tells people to sign in to GitHub to install buildmax, because the repo is now public.

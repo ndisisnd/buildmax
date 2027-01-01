@@ -61,6 +61,10 @@ def open_feature(folder, name, **more):
         made = git(folder, "switch", "-q", "-c", name)
         if made.returncode:
             raise StateError(f"The branch {name} was not made. {made.stderr.decode().strip()}")
+    # The commit checks run from a copy, which only setup brings up to date otherwise.
+    from buildmax import prek  # noqa: PLC0415 - it uses this module.
+
+    prek.refresh(common_dir)
     main = {"main": branch} if branch not in ("", name) else {}
     state.create(common_dir, name, **{**main, **more})
     log.add(common_dir, name, "open spec", "passed")
