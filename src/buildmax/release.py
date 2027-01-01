@@ -187,7 +187,8 @@ def go_on(common_dir, feature):
     if any(id[:3] == "LIV" and "fix" in findings[id] for id in build.to_build(current)):
         with change(common_dir, feature) as current:
             current["step"] = "build"
-            del current["release"]
+            if "restored" in current.pop("release"):  # It stays true when the repair is dropped.
+                current["release"] = {"lines": [], "restored": True}
         return build.next_steps(common_dir, feature)
     how = AGAIN
     try:

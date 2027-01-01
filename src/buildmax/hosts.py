@@ -38,9 +38,9 @@ class Vercel:
 
     def preview(self, copy, link):
         """Build and upload the copy of the app, and return its address."""
-        path = os.path.join(copy.folder, self.marks[0])
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        shutil.copy(link, path)
+        link_here = os.path.join(copy.folder, self.marks[0])
+        os.makedirs(os.path.dirname(link_here), exist_ok=True)
+        shutil.copy(link, link_here)
 
         def vercel(*args):
             return self._run(copy.folder, *args)
@@ -57,7 +57,18 @@ class Vercel:
                 settings = json.load(file)
         with open(path, "w", encoding="utf-8") as file:
             json.dump({**settings, "installCommand": ""}, file)  # The packages are there.
-        vercel("build", "--yes", "--target=preview")
+        try:
+            vercel("build", "--yes", "--target=preview")
+        except HostError as reason:
+            if "discontinued Node.js" not in reason.said:
+                raise
+            # An older tool does not know the newest Node.js. Without the setting, it takes its own.
+            with open(link_here, encoding="utf-8") as file:
+                known = json.load(file)
+            del known["settings"]["nodeVersion"]
+            with open(link_here, "w", encoding="utf-8") as file:
+                json.dump(known, file)
+            vercel("build", "--yes", "--target=preview")
         copy.add_guide()
         answer = json.loads(vercel("deploy", "--prebuilt", "--target=preview", "--yes", "--json"))
         return answer.get("deployment", answer)["url"]
@@ -76,8 +87,15 @@ class Vercel:
         with open(link, encoding="utf-8") as file:
             ids = json.load(file)
         team = f"?teamId={ids['orgId']}" if ids["orgId"].startswith("team_") else ""
-        project = json.loads(self._run(folder, "api", f"/v9/projects/{ids['projectId']}{team}"))
-        names = ((project.get("targets") or {}).get("production") or {}).get("alias")
+        path = f"/v9/projects/{ids['projectId']}"
+        project = json.loads(self._run(folder, "api", path + team))
+        production = (project.get("targets") or {}).get("production")
+        names = (production or {}).get("alias")
+        if production and not names:  # So it is for what was uploaded after a rollback.
+            found = json.loads(self._run(folder, "api", f"{path}/domains{team}"))["domains"]
+            # A domain can also lead to another one, or belong to a branch.
+            elsewhere = ("redirect", "gitBranch", "customEnvironmentId")
+            names = [each["name"] for each in found if not any(map(each.get, elsewhere))]
         newest = json.loads(
             self._run(folder, "list", "--environment=production", "--limit=1", "--json", "--yes")
         )["deployments"]
@@ -95,6 +113,10 @@ class Vercel:
         folder = copy.folder if inside else copy.top
         os.makedirs(os.path.join(folder, ".vercel"), exist_ok=True)
         shutil.copy(link, os.path.join(folder, self.marks[0]))
+        for place, _, names in os.walk(copy.top):
+            for path in (os.path.join(place, name) for name in names if name.startswith(".env")):
+                if os.path.islink(path):  # The tool would upload the link to the user's file.
+                    os.remove(path)
         self._run(folder, "deploy", "--prod", "--yes", "--json")
 
     def finish(self, link, version):
@@ -106,7 +128,13 @@ class Vercel:
 
     def restore(self, link, version):
         folder = os.path.dirname(os.path.dirname(link))
-        self._run(folder, "rollback", version, "--yes", "--timeout", "4m")
+        try:
+            self._run(folder, "rollback", version, "--yes", "--timeout", "4m")
+        except HostError as reason:
+            if "(402)" not in reason.said:
+                raise
+            # The free plan rolls back one version only, but promotes any version that was live.
+            self._run(folder, "promote", version, "--yes", "--timeout", "4m")
 
 
 class Cloudflare:

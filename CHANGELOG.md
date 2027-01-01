@@ -4,6 +4,17 @@ All notable changes to this project will be documented here.
 
 ## 2027-01-01
 
+### [22] — Prove Vercel on a real account
+
+A small app went live on a real Vercel account, with its next preview online, a broken version caught and taken back, and a new version after that. The trial showed five faults, which are repaired. The most important one: a release after a restore was called failed, although it was live.
+
+Spec: buildmax-v0.1.0 (.nxtup/done/buildmax-v0.1.0.md)
+
+- `src/buildmax/hosts.py`: Fixed previews with an older Vercel tool, releases after a restore, and the restore on the free plan, and stopped the links to `.env` files from being uploaded
+- `src/buildmax/release.py`: Fixed a feature being called shipped when the user had restored the version before and dropped the repair
+- `tests/test_preview.py`, `test_release.py`: Added tests of these, and changed the stand-in to answer as the real tool does
+- `README.md`: Changed what is proven on Vercel, and added where its settings come from
+
 ### [21] — Prove Cloudflare on a real account
 
 A small app went from setup to live on a real Cloudflare account, with its preview online, a broken version caught and taken back, and a new version after that. The trial showed that the testing guide was missing on the inner pages of an app, which is repaired.

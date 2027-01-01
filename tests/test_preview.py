@@ -192,7 +192,7 @@ def vercel(app, **answers):
         # As the real one, it links the pages from the folder of the app's own build.
         "build": f"{VITE}; mkdir -p .vercel/output; cp -Rl dist .vercel/output/static",
         "deploy": 'cp -R .vercel/output/static "$0.sent"; '
-        """echo '{"deployment": {"url": "https://shop-1.vercel.app"}}'""",
+        """echo '{"id": "x", "url": "https://shop-1.vercel.app", "target": null}'""",
         **answers,
     }
     cases = "\n".join(f"{name}) {script} ;;" for name, script in says.items())
@@ -213,6 +213,19 @@ def test_a_project_on_vercel_gets_its_preview_there_and_never_live(app):
     assert page.count("buildmax-guide.js") == 1
     assert not (app.repo.folder / ".vercel/output").exists()
     assert not os.path.exists(app.shown()["folder"])
+
+
+OLD_TOOL = """if grep -q nodeVersion .vercel/project.json; then
+echo 'Error: Found invalid or discontinued Node.js Version: "26.x".' >&2; exit 1; fi"""
+
+
+def test_an_older_tool_that_does_not_know_the_newest_node_can_still_show_a_preview(app):
+    vercel(
+        app,
+        pull="""echo '{"projectId": "prj_1", "settings": {"nodeVersion": "26.x"}}' > .vercel/project.json""",
+        build=f"{OLD_TOOL}\n{VITE}; mkdir -p .vercel/output; cp -Rl dist .vercel/output/static",
+    )
+    assert "https://shop-1.vercel.app" in app.guide()
 
 
 @pytest.mark.parametrize(

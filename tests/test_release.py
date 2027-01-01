@@ -138,7 +138,7 @@ def test_a_main_branch_that_moves_during_the_checks_is_checked_first(remote, mon
 
 
 class Online:
-    """Stands in for the tool of Vercel, as its documentation says that it behaves."""
+    """Stands in for the tool of Vercel, as the real one (58.5.1) behaved with a real account."""
 
     def __init__(self, shipped, address):
         self.shipped, self.bin = shipped, shipped.programs.bin
@@ -148,16 +148,26 @@ class Online:
         shipped.git("config", "buildmax.live", address)
         self.set(live="old", latest="old", git="null")
         deploy = (
-            'ls -a > "$0.sent"; echo new > "$0.latest"; [ -e "$0.held" ] || echo new > "$0.live"'
+            'ls -a > "$0.sent"; echo new > "$0.latest"; [ -e "$0.held" ] || echo new > "$0.live"; '
+            """echo '{"id": "new", "url": "https://shop-1.vercel.app", "target": "production"}'"""
         )
         shipped.programs.program(
             "vercel",
             f"""case "$1" in
-api) echo '{{"link": '$(cat "$0.git")', "targets": {{"production": {{"alias": ["shop.vercel.app"]}}}}}}' ;;
+api) case "$2" in
+  */domains*) echo '{{"domains": [{{"name": "www.shop.app", "redirect": "shop.vercel.app"}},
+    {{"name": "shop.vercel.app", "redirect": null, "gitBranch": null}}]}}' ;;
+  # What was uploaded after a rollback stays without names here, also once it is live.
+  *) [ -e "$0.held" ] && [ "$(cat "$0.live")" = new ] || names='"shop.vercel.app"'
+    echo '{{"link": '$(cat "$0.git")', "targets": {{"production": {{"alias": ['$names']}}}}}}' ;;
+  esac ;;
 list) echo '{{"deployments": [{{"id": "'$(cat "$0.latest")'"}}]}}' ;;
 inspect) echo '{{"id": "'$(cat "$0.live")'"}}' ;;
-deploy) {deploy}; echo '{{}}' ;;
-promote | rollback) echo "$2" > "$0.live"; touch "$0.held" ;;
+deploy) {deploy} ;;
+promote) echo "$2" > "$0.live" ;;
+rollback) [ ! -e "$0.far" ] || {{ echo "Error: To rollback further than the previous production \
+deployment, upgrade to pro. (402)" >&2; exit 1; }}
+  echo "$2" > "$0.live"; touch "$0.held" ;;
 esac""",
         )
 
@@ -175,12 +185,13 @@ def online(shipped, web):
 
 
 def test_an_app_on_vercel_goes_live_once_without_the_guide(online, web):
+    (online.shipped.repo.folder / ".env.local").write_text("KEY=1")
     shown = online.shipped.entry()
     assert online.said("deploy") == ["deploy --prod --yes --json"]
     assert online.said("promote") == []
     sent = (online.bin / "vercel.sent").read_text().split()
     assert {".vercel", "test_a.py"} < {*sent}
-    assert not any("guide" in name for name in sent)
+    assert not any("guide" in name or ".env" in name for name in sent)
     assert f"live at Vercel: {web['address']}" in shown
     assert is_closed(online.shipped)
 
@@ -215,6 +226,13 @@ def test_after_a_rollback_the_new_version_is_promoted(online):
     (online.bin / "vercel.held").touch()
     assert "is shipped" in online.shipped.entry()
     assert online.said("promote") == ["promote new --yes --timeout 4m"]
+
+
+def test_a_version_that_the_free_plan_does_not_roll_back_to_is_promoted(broken):
+    (broken.bin / "vercel.far").touch()
+    decide.main("restore", "")
+    assert broken.said("rollback", "promote")[1:] == ["promote old --yes --timeout 4m"]
+    assert broken.shipped.outcomes("restore") == ["passed"]
 
 
 def test_a_host_that_cannot_be_asked_stops_before_the_merge(online):
@@ -266,6 +284,15 @@ def test_the_user_can_let_a_failed_smoke_test_pass(broken):
     decide.main("cancel", "LIV-1.1 the start page is empty on purpose")
     assert "the start page is empty on purpose" in broken.shipped.next()
     assert is_closed(broken.shipped)
+
+
+def test_a_repair_that_the_user_drops_after_the_way_back_is_not_called_live(broken):
+    decide.main("restore", "")
+    assert "brief R1 feature" in broken.shipped.next()
+    decide.main("cancel", "LIV-1.1 I repair it by hand")
+    shown = broken.shipped.next()
+    assert is_closed(broken.shipped)
+    assert "The version before is live again, and this feature is not." in shown
 
 
 def test_an_interruption_after_the_deployment_does_not_deploy_again(online, monkeypatch):
