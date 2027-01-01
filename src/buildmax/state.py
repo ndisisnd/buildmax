@@ -41,7 +41,15 @@
             "lines": [<what was checked and let pass, for the end>],
             "before": <what the host said before the merge, see hosts.py>,
             "commit": <the merged main branch>, "address": <of the live app>, "tag": ...,
-            "restored": <whether the user brought the version before back>}}}
+            "restored": <whether the user brought the version before back>},
+        "progress": {  # Of the stage that the user sees, see progress.py.
+            "stage": "spec" | "build" | "ship",  # Ship begins when the user accepts the preview.
+            "best": <the highest percentage that was shown>,
+            "worked": <seconds of work until the clock stopped last>,
+            "since": <when it started again>,  # Only while work goes on.
+            "step": <the one that comes now>,
+            "now": <what a script does>, "process": <the number of that script's process>,
+            "waits": <what buildmax needs from the user>, "finished": True}}}  # Only when so.
 
 Each open feature has its own entry, which goes when it is shipped. An older copy of this code can read the file too (see prek.py),
 so a new key is fine, and a new step or status is not.

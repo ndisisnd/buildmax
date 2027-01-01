@@ -1,0 +1,270 @@
+"""The progress block of a stage:
+
+    ▓▓▓▓▓▓▓▓▓▓▓▓░░░░░░░░  60%
+    Build: csv-export, 15 min
+    Done: 4 of 7 criteria are built.
+    Now: a helper works on CSV-2.1 and CSV-2.2.
+    Next: the review, then the preview.
+
+The stage scripts call `work`, `wait` and `finish`, and print what these return. A fault in here never
+reaches them: it goes to the log, and there is no block. None of the three may be called inside
+`state.change`, because each of them takes the same lock.
+"""
+
+import functools
+import os
+import time
+from datetime import datetime
+
+from buildmax import build, crash
+from buildmax.state import change
+
+WIDTH = 20
+SHOW = "Show the user this block first, exactly as it is, in a code block:\n\n{}\n"
+# For each step: what is done before it, who is at it while no script runs, and what comes next. The
+# steps of a build are its criteria, the review and the preview.
+STEPS = {
+    "spec": {
+        "written": ("the feature is open", "Claude writes the spec", "the check of the spec"),
+        "sound": ("the spec is written", "Claude repairs the spec", "your approval"),
+    },
+    "ship": {
+        "checks": ("you accepted the preview", "", "the changelog entry, then the merge"),
+        "entry": ("the last checks are over", "Claude writes the changelog entry", "the merge"),
+        "merge": ("the changelog entry is written", "", "the release, if the project has one"),
+        "live": ("it is merged", "", "a try of the new version"),
+        "tried": ("it is merged, and the new version is out", "", "the end of this feature"),
+    },
+}
+
+
+def _harmless(action):
+    """Log a fault and return no text, because a stage goes on without its progress."""
+
+    @functools.wraps(action)
+    def run(common_dir, feature, *args, **more):
+        try:
+            return action(common_dir, feature, *args, **more)
+        except Exception as error:  # noqa: BLE001 - whatever went wrong.
+            crash.told(error, common_dir, (feature,))
+            return ""
+
+    return run
+
+
+@_harmless
+def work(common_dir, feature, step=None, now=None):
+    """Note that the work goes on. Return the block when a stage begins.
+
+    `step` is the one that comes now: one of STEPS, or "preview" when the review of a build is over.
+    `now` is what this script itself does, as in "the acceptance tests run". It holds until the next
+    call, or until this process ends.
+    """
+    with change(common_dir, feature) as current:
+        before, kept = current.get("progress"), _kept(current)
+        kept.pop("waits", None)
+        kept.update(step=step, now=now, process=os.getpid())
+        kept.setdefault("since", time.time())
+        shown = [SHOW.format(_block(feature, current))] if kept is not before else []
+    return "\n".join(shown)
+
+
+@_harmless
+def wait(common_dir, feature, reason):
+    """Stop the clock, because nothing goes on without the user. Return the block.
+
+    `reason` is what buildmax waits for, as in "your decision about T1".
+    """
+    with change(common_dir, feature) as current:
+        kept = _kept(current)
+        _stop_clock(kept)
+        kept["waits"] = reason
+        return SHOW.format(_block(feature, current))
+
+
+@_harmless
+def finish(common_dir, feature):
+    """Note that the stage is finished: the spec is sound, the preview is open, or all is shipped.
+
+    Return the block, also when this was noted before. The next `work` begins the stage again.
+    """
+    with change(common_dir, feature) as current:
+        kept = _kept(current, again=False)
+        _stop_clock(kept)
+        kept.pop("waits", None)
+        kept["finished"] = True
+        return SHOW.format(_block(feature, current))
+
+
+def _stage(current):
+    """Return the stage as the user sees it: shipping begins when they accept the preview."""
+    if current["step"] != "build":
+        return current["step"]
+    accepted = (current.get("preview") or {}).get("outcome") == "accepted"
+    # A changed spec leads to another preview. A repair of the last checks belongs to them.
+    return "ship" if accepted and not _criteria(current)[1] else "build"
+
+
+def _kept(current, *, again=True):
+    """Return what is kept of this stage. Another stage starts anew, and so does a finished one."""
+    kept, stage = current.get("progress"), _stage(current)
+    if not kept or kept["stage"] != stage or (again and "finished" in kept):
+        kept = current["progress"] = {"stage": stage, "best": 0, "worked": 0}
+    return kept
+
+
+def _stop_clock(kept):
+    kept["worked"] = _worked(kept)
+    kept.pop("since", None)
+
+
+def _worked(kept):
+    """Return the seconds of work in this stage."""
+    now = time.time()
+    return kept["worked"] + max(0, now - kept.get("since", now))
+
+
+# The block
+
+
+def _block(feature, current):
+    """Return the block, and keep the highest bar so far."""
+    kept = current["progress"]
+    done, total, lines = (_of_build if kept["stage"] == "build" else _of_steps)(current, kept)
+    if "finished" in kept:
+        kept["best"] = 100
+    elif "waits" in kept:
+        lines["Now"] = f"buildmax waits for {kept['waits']}"
+    else:
+        lines["Now"] = _now(current, kept)
+        asked = kept["stage"] != "spec" and _undecided(current)
+        if asked:
+            lines["Next"] = f"your decision about {_list(asked)}"
+    kept["best"] = max(kept["best"], 100 * done // total)
+    full = WIDTH * kept["best"] // 100
+    return "\n".join(
+        [
+            f"{'▓' * full}{'░' * (WIDTH - full)}  {kept['best']}%",
+            f"{kept['stage'].capitalize()}: {feature}, {int(_worked(kept) // 60)} min",
+            *(f"{name}: {lines[name]}." for name in ("Done", "Now", "Next") if lines.get(name)),
+        ]
+    )
+
+
+def _of_steps(current, kept):
+    """Return how many steps of a spec or a ship are done, how many there are, and the lines."""
+    steps = STEPS[kept["stage"]]
+    name = kept.get("step") or next(iter(steps))
+    done, _, after = steps[name]
+    opened = kept["stage"] == "spec"  # That is a step too, and done by the script that says so.
+    if "finished" in kept:
+        done, after = "it is merged", ""
+        if opened:
+            done, after = "the spec is sound", "the build, once you have approved the spec"
+    return [*steps].index(name) + opened, len(steps) + opened, {"Done": done, "Next": after}
+
+
+def _of_build(current, kept):
+    """Return the same of a build."""
+    names, left = _criteria(current)
+    small, over = "small" in current, kept.get("step") == "preview"
+    built = len(names) - len(left)
+    done = f"{built} of {len(names)} criteria are built"
+    review = current.get("review", {"rounds": 0, "findings": {}})
+    found = review["findings"]
+    if found:
+        still = {*build.to_build(current), *(id for id in found if "waits" in found[id])}
+        settled = sum(id not in still for id in found)
+        done += f". Settled findings: {settled} of {len(found)}"
+    elif over and not small:
+        done += " and reviewed"
+    after = "the review, then the preview"
+    passed = review["rounds"] and not found
+    if small or passed or _in_review(review) or review["rounds"] >= build.ROUNDS:
+        after = "the preview"
+    if over:
+        after = "your test of the preview"
+    if "finished" in kept:
+        done, after = (
+            f"{done}. The preview is open",
+            "you test the preview. It ships when you accept",
+        )
+    return built + (over and not small), len(names) + 2 - small, {"Done": done, "Next": after}
+
+
+def _criteria(current):
+    """Return the criteria of a feature, and those that are not built."""
+    approved, left = current["approved"], build.to_build(current)
+    names = [id for id, text in approved.items() if "." in id and not text.startswith("Retired |")]
+    return names, [id for id in names if id in left]
+
+
+def _now(current, kept):
+    """Return what goes on now, or nothing when the state does not show it."""
+    if kept.get("now") and _is_alive(kept["process"]):
+        return kept["now"]
+    if kept["stage"] != "spec":
+        review, left = current.get("review", {}), build.to_build(current)
+        tickets = [each for each in current["tickets"].values() if each["status"] != "done"]
+        begun = [
+            [id for id in each["criteria"] if id in left and id in _begun(each)]
+            for each in tickets
+            if not each.get("stopped")
+        ]
+        names, count = [id for own in begun for id in own], sum(map(bool, begun))
+        if names:
+            who = f"{count} helpers" if count > 1 else "a helper"
+            does = "repair" if all(id in review.get("findings", {}) for id in names) else "work"
+            return f"{who} {does}{'s' * (count == 1)} {'on ' * (does == 'work')}{_list(names)}"
+        if _in_review(review):
+            return f"the reviewer looks at the code, in round {review['rounds'] + 1}"
+        held = {*_undecided(current)}
+        held |= {id for each in tickets if each.get("stopped") for id in each["criteria"]}
+        names = [id for id in left if id not in held]
+        if names:
+            return f"{_list(names)} {'wait' if len(names) > 1 else 'waits'} for a helper"
+    step = kept.get("step") or ("written" if kept["stage"] == "spec" else None)
+    return STEPS.get(kept["stage"], {}).get(step, ("", "", ""))[1]
+
+
+def _begun(ticket):
+    return {each.split()[0] for each in ticket.get("begun", ())}
+
+
+def _is_stopped(ticket):  # One that was merged by hand keeps the reason.
+    return bool(ticket.get("stopped")) and ticket["status"] != "done"
+
+
+def _in_review(review):
+    """Return whether a reviewer began, and did not report yet."""
+    last = review.get("time")
+    return review.get("started", 0) > (datetime.fromisoformat(last).timestamp() if last else 0)
+
+
+def _undecided(current):
+    """Return the tickets that stopped, and the findings that only the user can settle."""
+    review = current.get("review", {"rounds": 0, "findings": {}})
+    findings, left = review["findings"], build.to_build(current)
+    last = review["rounds"] >= build.ROUNDS
+    return [
+        *(id for id, each in current["tickets"].items() if _is_stopped(each)),
+        *(
+            id
+            for id, found in findings.items()
+            if "waits" in found or (last and id in left and "fix" not in found)
+        ),
+    ]
+
+
+def _list(names):
+    if len(names) > 3:
+        names = [*names[:2], f"{len(names) - 2} more"]
+    return " and ".join(filter(None, [", ".join(names[:-1]), names[-1]]))
+
+
+def _is_alive(process):
+    try:
+        os.kill(process, 0)
+    except OSError:
+        return False
+    return True

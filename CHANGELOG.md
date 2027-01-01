@@ -4,6 +4,19 @@ All notable changes to this project will be documented here.
 
 ## 2027-01-01
 
+### [26] — Write a progress block from what is really saved
+
+buildmax can now write a short block that says how far a spec, a build or a release is, what is done, what happens now and what comes next. It is made from the saved state, so it never claims something that did not happen. Nothing shows it yet. This is phase 2 of the plan.
+
+Spec: buildmax-v0.3.0 (.nxtup/in progress/buildmax-v0.3.0.md)
+
+- `src/buildmax/progress.py`: Added the block, and `work`, `wait` and `finish`, with which a stage says that it goes on, waits for the user, or is finished
+  - The bar counts finished steps and never falls within a stage. The clock stops while buildmax waits for the user
+  - A fault in it goes to the log and never stops a stage
+- `src/buildmax/state.py`: Added the key `progress` to the description of the state
+- `tests/test_progress.py`: Added tests of each stage, a repair, a small change and a stage that waits
+- Follow-up: when the user finds a fault in the preview, the build begins a new bar
+
 ### [25] — Prove that a timer can report progress while buildmax works
 
 Long stages will show a short progress block every 5 minutes. This needs a timer that can speak up while nothing else happens, and Claude Code's Monitor tool turns out to do that. This is phase 1 of the plan, and changes no code yet.
