@@ -435,3 +435,13 @@ def test_the_preview_and_its_results_work_without_progress(app, monkeypatch):
     assert "is open: http" in app.guide()
     assert "accepted feature" in app.paste("passed")
     assert app.shown()["outcome"] == "accepted"
+
+
+def test_cancel_takes_the_acceptance_back_and_the_preview_opens_again(app, capsys):
+    app.guide()
+    app.paste("passed")
+    decide.main("cancel", "")
+    build.main("check")
+    build.main("start", "feature")
+    assert "is open: http" in capsys.readouterr().out
+    assert app.shown()["outcome"] is None

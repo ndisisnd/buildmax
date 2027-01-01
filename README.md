@@ -28,6 +28,8 @@ Then type `/buildmax:setup` once in each project, and type the line that it ends
 | `/buildmax:cancel <ticket or finding> <reason>` | Drops work, or lets it pass a check. A leaked secret never passes. |
 | `/buildmax:restore` | Brings back the live version from before the last feature. |
 
+While buildmax works, it shows a short progress block: at the start of each step, every 5 minutes of work, and at the end. It says what is done, what happens now and what comes next. The updates stop while buildmax waits for you.
+
 You can also just ask in plain words, such as "fix the total of an empty cart".
 
 ## What it needs

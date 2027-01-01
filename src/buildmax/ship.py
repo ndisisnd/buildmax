@@ -18,6 +18,7 @@ from buildmax import (
     journeys,
     log,
     migrations,
+    progress,
     release,
     run_tests,
     scans,
@@ -49,6 +50,7 @@ Place = namedtuple("Place", "common_dir feature folder current name main")
 def go_on(common_dir, feature, folder):
     """Do all that can be done now, and return what comes next. Safe to run again at any time."""
     current = state.load(common_dir)[feature]
+    progress.work(common_dir, feature, "checks", "buildmax takes in the newest main branch")
     remote, name, main = newest_main(folder, current)
     here = Place(common_dir, feature, folder, current, name, main)
     if is_ancestor(folder, "HEAD", here.main):  # Merged by hand, or before an interruption.
@@ -64,6 +66,10 @@ def go_on(common_dir, feature, folder):
         entry = None
     if entry:  # Before the checks, so that they see all that is sent.
         changelog.write(here, entry["text"])
+        runs = ("merge", "the last checks run again, now with the changelog entry")
+    else:
+        runs = ("checks", "the last checks run")
+    progress.work(common_dir, feature, *runs)
     problems, lines = _check(here)
     if problems:
         return stop(here, problems)
@@ -250,7 +256,7 @@ def _packages(here, commit):
 
 def stop(here, problems):
     """Send what a helper can repair to the build, and ask the user about the rest."""
-    asked = []
+    asked, ids = [], []
     with change(here.common_dir, here.feature) as current:
         findings = current["review"]["findings"]
         for each in problems:
@@ -267,11 +273,15 @@ def stop(here, problems):
             findings[id] = found
             how = each.how.format(id=id) or _choices(id, each)
             asked += [] if fix else [f"- {id}: {text}\n  {how}"]
+            ids += [] if fix else [id]
     for text in asked:
         log.add(here.common_dir, here.feature, "ask the user", "failed", text)
     lines = [f"{here.feature} waits for the user. Tell them in plain English:", *asked]
     if len(asked) == len(problems):
-        return "\n".join([*lines, "Then stop."])
+        block = progress.wait(
+            here.common_dir, here.feature, f"your decision about {', '.join(ids)}"
+        )
+        return build.under(block, [*lines, "Then stop."])
     return "\n".join([*(lines if asked else ()), build.next_steps(here.common_dir, here.feature)])
 
 
@@ -336,6 +346,7 @@ def _open_pull(here, remote, text, lines, let):
             f"All checks are done, and {here.feature} is ready to merge into {here.name}. Nothing was "
             f"sent, because GitHub cannot be used: {reason} After that, type `/buildmax:build`."
         ) from None
+    progress.work(here.common_dir, here.feature, "merge", "the pull request opens")
     ask_remote(here.folder, "push", "-q", remote, f"HEAD:refs/heads/{here.feature}")
     head, summary, bullets = changelog.parts(text)
     body = [summary, "## Acceptance", "\n".join(_acceptance(here))]

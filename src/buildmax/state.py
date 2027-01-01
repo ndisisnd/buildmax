@@ -40,6 +40,7 @@
         "release": {  # From the merge on, which is the step "ship".
             "lines": [<what was checked and let pass, for the end>],
             "before": <what the host said before the merge, see hosts.py>,
+            "merging": <the number of the process that began the merge>,
             "commit": <the merged main branch>, "address": <of the live app>, "tag": ...,
             "restored": <whether the user brought the version before back>},
         "progress": {  # Of the stage that the user sees, see progress.py.

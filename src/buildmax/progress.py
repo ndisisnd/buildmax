@@ -84,7 +84,7 @@ def work(common_dir, feature, step=None, now=None):
     call, or until this process ends.
     """
     with change(common_dir, feature) as current:
-        before, kept = current.get("progress"), _kept(current)
+        before, kept = current.get("progress"), _kept(current, step)
         kept.pop("waits", None)
         kept.update(step=step, now=now, process=os.getpid())
         kept.setdefault("since", time.time())
@@ -123,18 +123,26 @@ def finish(common_dir, feature):
         return SHOW.format(_block(feature, current))
 
 
-def _stage(current):
-    """Return the stage as the user sees it: shipping begins when they accept the preview."""
+def _stage(current, step=None):
+    """Return the stage as the user sees it: shipping begins when they accept the preview.
+
+    `step` is the one that comes now. The user can also let a feature ship without a preview, which
+    shows in its steps.
+    """
     if current["step"] != "build":
         return current["step"]
-    accepted = (current.get("preview") or {}).get("outcome") == "accepted"
+    if step == "preview":  # Also another one, after a repair of the last checks.
+        return "build"
+    outcome = (current.get("preview") or {}).get("outcome")
+    last = step or (current.get("progress") or {}).get("step")
+    accepted = outcome == "accepted" or (last in STEPS["ship"] and outcome != "failed")
     # A changed spec leads to another preview. A repair of the last checks belongs to them.
     return "ship" if accepted and not _criteria(current)[1] else "build"
 
 
-def _kept(current, *, again=True):
+def _kept(current, step=None, *, again=True):
     """Return what is kept of this stage. Another stage starts anew, and so does a finished one."""
-    kept, stage = current.get("progress"), _stage(current)
+    kept, stage = current.get("progress"), _stage(current, step)
     if not kept or kept["stage"] != stage or (again and "finished" in kept):
         kept = current["progress"] = {"stage": stage, "best": 0, "worked": 0, "marks": 0}
     return kept
@@ -329,8 +337,10 @@ def _due(common_dir, feature):
     except StateError:  # Somebody may repair the file. The scripts of the stage tell about it.
         return False
     kept = current and current.get("progress")
-    # A cancelled stage did not say that it ends.
-    if not kept or "since" not in kept or kept["stage"] != _stage(current):
+    if not kept or "since" not in kept:
+        return None
+    # A cancelled build is at its spec again, and did not say that it ends.
+    if current["step"] == "spec" and kept["stage"] != "spec":
         return None
     return _worked(kept) // EVERY > kept["marks"]
 

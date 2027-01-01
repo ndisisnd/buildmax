@@ -12,7 +12,7 @@ import signal
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -129,13 +129,13 @@ def alone(common_dir, feature, *, wait=True):
             signal.signal(signal.SIGTERM, before)
 
 
-def stop_call(common_dir, feature):
-    """Stop the call that works on the feature now, if there is one. Does not wait for its end."""
+def running_call(common_dir, feature):
+    """Return the process number of the call that works on the feature now, or None."""
     with open(_call_path(common_dir, feature), "a+") as file:
-        if not progress.take(file):
-            file.seek(0)
-            with suppress(ValueError, OSError):  # It ended by itself.
-                os.kill(int(file.read()), signal.SIGTERM)
+        if progress.take(file):
+            return None
+        file.seek(0)
+        return int(file.read() or 0) or None
 
 
 def _call_path(common_dir, feature):
@@ -536,7 +536,15 @@ def main(action, name=""):
     said = re.search(r"\b(with|no) tickets\b", name)
     feature = state.find(common_dir, branch, name.replace(said[0] if said else "", "").strip())
     # Only `check` runs while the user waits, and in a skill it may take 2 minutes at most.
-    with alone(common_dir, feature, wait=action != "check") as free:
+    preview = state.load(common_dir)[feature].get("preview") or {}
+    ships = action == "wrong" and preview.get("outcome") == "accepted"
+    with alone(common_dir, feature, wait=action != "check" and not ships) as free:
+        if not free and ships:
+            raise StateError(
+                f"Nothing was recorded, because buildmax ships {feature} now. Tell the user: as long as "
+                "it is not merged, `/buildmax:cancel` stops that, and `/buildmax:build` then opens the "
+                "preview again. Otherwise say it again when the shipping has ended."
+            )
         if not free:
             print(BUSY.format(feature, go_on(feature)))
             return
@@ -546,13 +554,7 @@ def main(action, name=""):
                 f"{feature} is not being built now: it was shipped or cancelled, or never began. Stop. "
                 "The user can type `/buildmax:build` to build it."
             )
-        try:
-            _run(action, common_dir, feature, said)
-        except Exception:
-            if action == "start":  # The other actions tell the main thread what to repair.
-                block = progress.wait(common_dir, feature, "your help with what is said below")
-                print(block, end="")
-            raise
+        _run(action, common_dir, feature, said)
 
 
 def _run(action, common_dir, feature, said):
@@ -591,7 +593,14 @@ def _run(action, common_dir, feature, said):
         # The acceptance tests, the preview and shipping can take longer than this command may.
         print(f"Next: {begin(common_dir, feature)}")
     else:
-        print(next_steps(common_dir, feature, sys.stdin.read() if action == "steps" else None))
+        guide = sys.stdin.read() if action == "steps" else None
+        try:
+            print(next_steps(common_dir, feature, guide))
+        except Exception:
+            if not guide:  # The main thread repairs what is wrong in a guide.
+                block = progress.wait(common_dir, feature, "your help with what is said below")
+                print(block, end="")
+            raise
 
 
 if __name__ == "__main__":

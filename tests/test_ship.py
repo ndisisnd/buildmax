@@ -331,3 +331,40 @@ def test_the_user_can_go_on_without_a_preview(sound, tmp_path):
     decide.main("cancel", "ACC-1.1 the build runs only on the server")
     assert "changelog entry" in shipped.next()
     assert log.rows(*shipped.where)[-1]["action"] != "open preview"
+
+
+# The progress
+
+
+def test_what_stops_shipping_ends_the_clock_and_what_is_repaired_does_not(shipped, capsys):
+    def clock():
+        return "since" in shipped.app.saved()["progress"]
+
+    shipped.on_main(test_main__py="import first\n")
+    assert "waits for" not in shipped.next().partition("start the agent")[0]
+    assert clock()
+    for id in ("R1", "R2"):
+        with state.change(*shipped.where) as current:
+            build.finish_ticket(current, id)
+        shown = shipped.next()
+    assert "Now: buildmax waits for your decision about INT-3.1." in shown
+    assert not clock()
+    decide.main("cancel", "INT-3.1 main is broken, and that is repaired apart")
+    assert "Ship: feature" not in capsys.readouterr().out  # The same stage goes on.
+    assert clock()
+
+    (shipped.repo.folder / "notes.txt").write_text("mine")
+    shipped.on_main(other__py="")
+    with pytest.raises(StateError, match="notes"):
+        build.main("start", "feature")
+    assert "Now: buildmax waits for your help with what is said below." in capsys.readouterr().out
+    assert not clock()
+
+
+def test_a_feature_that_ships_without_a_preview_is_shown_as_shipping(shipped):
+    passed = {"text": "Critical | x | none", "criteria": ["preview"], "accepted": "I know it"}
+    with state.change(*shipped.where) as current:
+        del current["preview"]
+        current["review"]["findings"]["ACC-1.1"] = passed
+    assert "changelog entry" in shipped.next()
+    assert shipped.app.saved()["progress"]["stage"] == "ship"

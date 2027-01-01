@@ -16,6 +16,7 @@ from buildmax import (
     checks,
     hosts,
     log,
+    progress,
     scans,
     ship,
     show,
@@ -96,6 +97,8 @@ def start(here, remote, url, lines):
         return ship.stop(here, [problem])
     if ship.newest_main(here.folder, here.current)[2] != here.main:
         return ship.go_on(here.common_dir, here.feature, here.folder)  # All is checked again.
+    _save(here, merging=os.getpid())  # From here on, a cancel would come too late.
+    progress.work(here.common_dir, here.feature, "merge", "the merge runs")
     if url:
         # A merge commit keeps the commits, so that git itself can tell later that this is merged.
         how = ("--merge", "--match-head-commit", head_of(here.folder))
@@ -128,6 +131,7 @@ def start(here, remote, url, lines):
 def _wait_for_github(here, url):
     """Wait a short while for the checks at GitHub. Return the problem when one failed or still runs."""
     workflows = os.path.isdir(os.path.join(here.folder, ".github", "workflows"))
+    progress.work(here.common_dir, here.feature, "merge", "buildmax waits for the checks at GitHub")
     begun, passes = time.monotonic(), {each.get("what") for _, each in ship.let_pass(here)}
     while True:
         try:
@@ -214,6 +218,7 @@ def _save(here, **values):
 
 def _put_online(here, target):
     """Have the new version live, and try it. Return what to show."""
+    progress.work(here.common_dir, here.feature, "live", "the new version goes online")
     address = logged(*here[:2], None, "deploy", _deploy, here, target)
     setting = ask_git(here.folder, "config", "buildmax.live").stdout.strip()
     address = setting or address
@@ -224,6 +229,7 @@ def _put_online(here, target):
         )
 
     folder = os.path.join(here.folder, target.part["root"])
+    progress.work(here.common_dir, here.feature, "tried", "the smoke tests try the live app")
     shown = logged(*here[:2], None, "smoke tests", smoke.app, address, folder)
     return f"It is live at {target.online[0].name}: {address}. {shown}"
 
@@ -290,15 +296,27 @@ def _tag(here, target, tag):
 
     shown = here.current["release"].get("shown")
     if shown is None:
+        progress.work(here.common_dir, here.feature, "live", "the release gets its tag")
         shown = logged(*here[:2], None, "tag release", publish)
         _save(here, shown=shown)
     url = ask_git(folder, "remote", "get-url", remote).stdout.strip() if remote else here.common_dir
+    progress.work(here.common_dir, here.feature, "tried", "the release is installed and started")
     logged(*here[:2], None, "smoke tests", smoke.tool, url, tag, target.part)
     return f"It is released as {tag}, which was installed and started. {shown}"
 
 
 def restore(common_dir, feature):
     """Bring the version before back. Only the /buildmax:restore skill asks for this."""
+    with build.alone(common_dir, feature, wait=False) as free:
+        if not free and state.load(common_dir)[feature]["step"] == "ship":
+            raise StateError(
+                f"Nothing was brought back, because the new version of {feature} is still being put "
+                "online. Type `/buildmax:restore` again when that has ended."
+            )
+        return _restore(common_dir, feature)
+
+
+def _restore(common_dir, feature):
     current, target = state.load(common_dir)[feature], _target(common_dir, feature)
     before = ((current.get("release") or {}).get("before") or {}).get("live")
     if current["step"] != "ship" or not target.online or not before:
@@ -354,6 +372,7 @@ def _close(here, shown, let=()):
     log.add(
         here.common_dir, here.feature, "ship", "passed", shown, seconds=round(spent.total_seconds())
     )
+    block = progress.finish(here.common_dir, here.feature)  # Before its state is gone.
     state.close(here.common_dir, here.feature)
     # Git refuses each of these where it would lose something, and then it stays as it is.
     forward(here.common_dir, here.name, here.main)
@@ -365,4 +384,4 @@ def _close(here, shown, let=()):
         *(ticket.get("branch") for ticket in here.current["tickets"].values()),
     } - {None}:
         ask_git(here.common_dir, "branch", "-q", "-d", branch)
-    return text
+    return build.under(block, [text])

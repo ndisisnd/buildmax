@@ -246,6 +246,16 @@ def test_ship_begins_at_the_acceptance_and_a_repair_stays_in_it(csv):
     assert percent(block(progress.finish(*csv.where))) == 100
 
 
+def test_another_preview_after_a_repair_in_ship_is_a_build_with_updates(csv):
+    csv.building(*NAMES, preview={"outcome": "accepted"})
+    progress.work(*csv.where, "checks")
+    progress.work(*csv.where, "preview", "the acceptance tests run")
+    csv.now += 300
+    assert progress._due(*csv.where) is True
+    shown = progress._mark(*csv.where).split("\n")
+    assert (percent(shown), shown[1]) == (80, "Build: csv, 5 min")
+
+
 def test_a_changed_spec_or_a_refused_preview_is_a_build_again(csv):
     csv.building(*NAMES, preview={"outcome": "accepted"})
     progress.work(*csv.where, "checks")

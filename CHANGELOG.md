@@ -4,6 +4,23 @@ All notable changes to this project will be documented here.
 
 ## 2027-01-01
 
+### [29] — Show how far shipping is, and let a cancel take the go-ahead back
+
+Shipping now shows the same progress block, and says if the last checks, the merge or the new version going online is what runs now. A cancel during shipping stops it, as long as the merge has not begun. This is phase 5, the last one of the plan.
+
+Spec: buildmax-v0.3.0 (.nxtup/in progress/buildmax-v0.3.0.md)
+
+- `src/buildmax/ship.py`, `release.py`: Added the blocks. The last one is made before the feature is closed and its state is gone
+- `src/buildmax/decide.py`: Changed `/buildmax:cancel` after the preview was accepted: it takes the acceptance back, so `/buildmax:build` opens the preview again. During the merge itself it is refused
+- `src/buildmax/release.py`: Changed `/buildmax:restore`, which is refused while the new version is still being put online
+- `src/buildmax/build.py`: Changed a fault that is reported while the feature ships: it is refused at once, and says what to do
+- `src/buildmax/changelog.py`: Changed the command for the entry, which now runs in the background
+- `src/buildmax/progress.py`: Fixed updates that stopped when a repair during shipping needed another preview
+- `src/buildmax/state.py`: Added `release.merging` to the description of the state
+- `README.md`: Added what the user sees
+- `tests/`: Added tests of these
+- Tried in real sessions: one call of 16 minutes showed its update every 5 minutes, and three features went from build to merged
+
 ### [28] — Show how far a spec and a build are, at the start, every 5 minutes and at the end
 
 You now see a short progress block when a spec or a build begins, every 5 minutes while it works, and when it is finished or needs you. Long steps run in the background, so that the updates can come through. This is phase 4 of the plan, and shipping follows.
