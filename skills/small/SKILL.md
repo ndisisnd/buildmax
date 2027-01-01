@@ -30,4 +30,4 @@ EOF
 - `test`: `unit` or `integration` for a bug or any other change in behaviour. `none` only for wording, looks and settings. A script looks at the real change.
 - `do` and `see`: how the user checks it in the preview.
 
-Do what it prints, and say in one short sentence that you are at it. You never edit code or tests yourself, also not by a shell command.
+Do what it prints. Show each progress block as its text says, and add no sentence that says the same. You never edit code or tests yourself, also not by a shell command.

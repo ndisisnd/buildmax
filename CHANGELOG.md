@@ -4,6 +4,82 @@ All notable changes to this project will be documented here.
 
 ## 2027-01-01
 
+### [30] — Call this version 0.3.0
+
+buildmax now says that it is version 0.3.0. It still called itself 0.1.0, although version 0.2.0 was merged and 0.3.0 is built.
+
+Spec: buildmax-v0.3.0 (.nxtup/done/buildmax-v0.3.0.md)
+
+- `.claude-plugin/plugin.json`, `pyproject.toml`, `uv.lock`: Changed the version from 0.1.0 to 0.3.0
+
+### [29] — Show how far shipping is, and let a cancel take the go-ahead back
+
+Shipping now shows the same progress block, and says if the last checks, the merge or the new version going online is what runs now. A cancel during shipping stops it, as long as the merge has not begun. This is phase 5, the last one of the plan.
+
+Spec: buildmax-v0.3.0 (.nxtup/in progress/buildmax-v0.3.0.md)
+
+- `src/buildmax/ship.py`, `release.py`: Added the blocks. The last one is made before the feature is closed and its state is gone
+- `src/buildmax/decide.py`: Changed `/buildmax:cancel` after the preview was accepted: it takes the acceptance back, so `/buildmax:build` opens the preview again. During the merge itself it is refused
+- `src/buildmax/release.py`: Changed `/buildmax:restore`, which is refused while the new version is still being put online
+- `src/buildmax/build.py`: Changed a fault that is reported while the feature ships: it is refused at once, and says what to do
+- `src/buildmax/changelog.py`: Changed the command for the entry, which now runs in the background
+- `src/buildmax/progress.py`: Fixed updates that stopped when a repair during shipping needed another preview
+- `src/buildmax/state.py`: Added `release.merging` to the description of the state
+- `README.md`: Added what the user sees
+- `tests/`: Added tests of these
+- Tried in real sessions: one call of 16 minutes showed its update every 5 minutes, and three features went from build to merged
+
+### [28] — Show how far a spec and a build are, at the start, every 5 minutes and at the end
+
+You now see a short progress block when a spec or a build begins, every 5 minutes while it works, and when it is finished or needs you. Long steps run in the background, so that the updates can come through. This is phase 4 of the plan, and shipping follows.
+
+Spec: buildmax-v0.3.0 (.nxtup/in progress/buildmax-v0.3.0.md)
+
+- `src/buildmax/build.py`: Added the blocks, and a lock so that two calls for one feature never work at the same time: the second waits, and goes on from the new state
+- `src/buildmax/spec.py`, `preview.py`: Added the start, wait and end blocks
+- `src/buildmax/decide.py`: Changed `/buildmax:cancel`, which now also stops a call that still runs
+- `src/buildmax/progress.py`: Changed what the main thread is told. In a build it ends its turn with the start block
+- `skills/`: Changed build, small, spec, retry and cancel: long commands run in the background without a timeout, and blocks are shown as printed
+- `tests/`: Added tests of these
+- Tried in real sessions: in a last round of 8 builds, 7 showed the start block. Whether it is shown depends on the model
+
+### [27] — Time the progress block, every 5 minutes of work
+
+A timer can now print the progress block every 5 minutes while buildmax works, and it stops when buildmax waits for the user. It starts without a permission question, and every other command of that kind is still left to the user. Nothing starts it yet. This is phase 3 of the plan.
+
+Spec: buildmax-v0.3.0 (.nxtup/in progress/buildmax-v0.3.0.md)
+
+- `src/buildmax/progress.py`: Added the timer, which runs in Claude Code's Monitor tool. Each feature has one at most, and `work` prints its command when none runs
+- `src/buildmax/state.py`: Added how many blocks the timer has shown, so that a new timer repeats none
+- `src/buildmax/allow.py`, `hooks/hooks.json`: Security: allowed exactly this command in Monitor, and only for the main thread
+- `tests/test_progress.py`, `test_claude_code.py`: Added tests of these
+
+### [26] — Write a progress block from what is really saved
+
+buildmax can now write a short block that says how far a spec, a build or a release is, what is done, what happens now and what comes next. It is made from the saved state, so it never claims something that did not happen. Nothing shows it yet. This is phase 2 of the plan.
+
+Spec: buildmax-v0.3.0 (.nxtup/in progress/buildmax-v0.3.0.md)
+
+- `src/buildmax/progress.py`: Added the block, and `work`, `wait` and `finish`, with which a stage says that it goes on, waits for the user, or is finished
+  - The bar counts finished steps and never falls within a stage. The clock stops while buildmax waits for the user
+  - A fault in it goes to the log and never stops a stage
+- `src/buildmax/state.py`: Added the key `progress` to the description of the state
+- `tests/test_progress.py`: Added tests of each stage, a repair, a small change and a stage that waits
+- Follow-up: when the user finds a fault in the preview, the build begins a new bar
+
+### [25] — Prove that a timer can report progress while buildmax works
+
+Long stages will show a short progress block every 5 minutes. This needs a timer that can speak up while nothing else happens, and Claude Code's Monitor tool turns out to do that. This is phase 1 of the plan, and changes no code yet.
+
+Spec: buildmax-v0.3.0 (.nxtup/in progress/buildmax-v0.3.0.md)
+
+- Tried in real sessions, with a tick each 10 or 20 seconds: each tick woke the idle main thread, about a second after it was printed, also while a background command ran
+- Lines that are printed together arrive as one message, and the model copied them exactly
+- At its time limit the timer is stopped, and the main thread is told
+- The permission hook gets the tool name `Monitor`, with `command`, `description` and `timeout_ms`. Without its yes the timer needs the user's approval, and with it the timer starts at once
+- The output of a background command could be read without a question
+- Chosen: Monitor, so its replacement is not needed
+
 ### [24] — Keep the start files on the helper's command line, and measure real builds
 
 Trial builds showed that the main agent could put the file names on a new line, which stopped the helper before it began. The instruction now rules that out, and it did not happen again. In a very small app, start files make no clear difference to speed: the gain is for larger projects, as in the benchmark. This is phase 4, the last of the plan.

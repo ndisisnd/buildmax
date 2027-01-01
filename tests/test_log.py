@@ -85,7 +85,8 @@ def test_a_crash_is_logged_and_told_in_one_plain_sentence(repo):
         row = log.rows(repo.common_dir, "feature")[-1]
         assert (row["action"], row["outcome"]) == ("crash", "failed")
         assert row["detail"].startswith(script)
-    assert len(log.rows(repo.common_dir, "feature")) == len(calls)
+    # Also of the block of build.py, which fails for the same reason.
+    assert len(log.rows(repo.common_dir, "feature")) == len(calls) + 1
 
 
 def test_every_script_that_people_and_agents_run_tells_of_a_crash():

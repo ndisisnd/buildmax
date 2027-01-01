@@ -1,13 +1,32 @@
 """What comes after the pull request: the merge, the live app or the tag, the smoke tests, the end."""
 
+import io
+import re
+import subprocess
+import sys
 import threading
+import time
 from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
-from conftest import LOCK, MERGES, STAND_IN, TESTS, App, Shipped
+from conftest import ENTRY, LOCK, MERGES, STAND_IN, TESTS, App, Shipped
 
-from buildmax import build, decide, guard, hosts, release, ship, show, smoke, state, tags
+from buildmax import (
+    accept,
+    build,
+    changelog,
+    decide,
+    guard,
+    hosts,
+    progress,
+    release,
+    ship,
+    show,
+    smoke,
+    state,
+    tags,
+)
 from buildmax.state import StateError
 
 GOOD = {"/": '<script src="/a.js"></script>', "/a.js": "let a"}
@@ -218,7 +237,10 @@ def test_what_git_deployed_before_the_merge_is_expected_to_do_so_again(online):
 
 def test_the_command_of_the_user_only_names_the_long_step(online, capsys):
     build.main("check")
-    assert "start feature` with a timeout of 10 minutes" in capsys.readouterr().out
+    assert re.search(
+        "Ship: feature, 0 min(.|\n)*progress.py(.|\n)*start feature` .*`run_in_background`",
+        capsys.readouterr().out,
+    )
     assert online.said("deploy", "list") == []
 
 
@@ -487,3 +509,133 @@ def test_a_tag_is_never_moved(repo):
     repo.commit("more")
     with pytest.raises(StateError, match="never moves a tag"):
         tags.make(str(repo.folder), "v1.0.0", repo.git("rev-parse", "HEAD"), "x")
+
+
+# The progress
+
+
+@pytest.fixture
+def seen(monkeypatch):
+    """What the timer would show after each change: the percentage and what happens now."""
+    found, real = [], progress.work
+
+    def work(common_dir, feature, *args):
+        shown = real(common_dir, feature, *args)
+        with state.change(common_dir, feature) as current:
+            bar, title, *_, now, _ = progress._block(feature, current).split("\n")
+        assert title == f"Ship: {feature}, 0 min"
+        found.append((int(bar.split()[1][:-1]), now.partition("Now: ")[2]))
+        return shown
+
+    monkeypatch.setattr(progress, "work", work)
+    return found
+
+
+def shown_to_the_user(shipped):
+    """Ship as the user and the main thread do, and return all that is printed on the way."""
+    answer = accept.answer("/buildmax:accept all passed", str(shipped.repo.folder))
+    return [answer, shipped.next(), shipped.entry()]
+
+
+def await_acceptance(shipped):
+    with state.change(*shipped.where) as current:
+        current["preview"].update(outcome=None, url="x")
+
+
+def test_an_app_shows_each_step_from_the_acceptance_until_it_is_live(online, remote, seen):
+    await_acceptance(remote)
+    first, asks, last = shown_to_the_user(remote)
+    assert first.index("  0%\nShip: feature, 0 min") < first.index("progress.py")
+    assert last.startswith("Show the user this block first")
+    assert "  100%\nShip: feature, 0 min\nDone: it is merged.\n\nfeature is shipped" in last
+    assert f"{first}{asks}{last}".count("Ship: feature") == 2
+    assert seen[1:] == [
+        (0, "buildmax takes in the newest main branch."),
+        (0, "the last checks run."),
+        (20, "Claude writes the changelog entry."),
+        (20, "buildmax takes in the newest main branch."),
+        (40, "the last checks run again, now with the changelog entry."),
+        (40, "the pull request opens."),
+        (40, "buildmax waits for the checks at GitHub."),
+        (40, "the merge runs."),
+        (60, "the new version goes online."),
+        (80, "the smoke tests try the live app."),
+    ]
+
+
+def test_a_tool_shows_its_release_and_the_try_of_it(tool, seen):
+    await_acceptance(tool)
+    *_, last = shown_to_the_user(tool)
+    assert "  100%\nShip: feature, 0 min" in last
+    assert seen[-2:] == [
+        (60, "the release gets its tag."),
+        (80, "the release is installed and started."),
+    ]
+
+
+def test_a_problem_after_the_merge_stops_the_clock_and_a_repair_goes_on(broken):
+    shipped = broken.shipped
+    assert "Now: buildmax waits for your decision about LIV-1.1." in shipped.shown
+    assert "since" not in shipped.app.saved()["progress"]
+    decide.main("retry", "LIV-1.1 the page is empty")
+    assert "brief R1 feature" in shipped.next()
+    kept = shipped.app.saved()["progress"]
+    assert (kept["stage"], kept["best"], "since" in kept) == ("ship", 80, True)
+
+
+def test_shipping_goes_on_without_its_progress(online, monkeypatch):
+    monkeypatch.setattr(progress, "change", lambda *_: 1 / 0)
+    assert online.shipped.next().startswith("The last checks passed.")
+    assert online.shipped.entry().startswith("feature is shipped")
+
+
+# What the user types while it ships
+
+
+def test_cancel_stops_shipping_until_the_merge_itself(remote, monkeypatch, capsys):
+    main = remote.git("rev-parse", "origin/main")
+    remote.next()
+    changelog.take(*remote.where, ENTRY)
+    started = []
+
+    def wait(*_):
+        command = [sys.executable, decide.__file__, "cancel", ""]
+        started.append(subprocess.Popen(command, stdout=subprocess.PIPE, text=True))
+        time.sleep(20)  # The cancel ends this.
+
+    with monkeypatch.context() as patch:
+        patch.setattr(release, "_wait_for_github", wait)
+        with pytest.raises(SystemExit):
+            build.main("start", "feature")
+    assert "Cancelled the build" in started[0].communicate()[0]
+    assert remote.app.saved()["step"] == "spec"
+    assert remote.app.shown()["outcome"] is None  # To ship it, the user accepts again.
+    assert remote.git("ls-remote", "origin", "main").split()[0] == main
+
+    with state.change(*remote.where) as current:
+        current.update(step="build")
+    remote.accept()
+    real = ship.github
+
+    def github(folder, *args):
+        if args[0] == "merge":
+            decide.main("cancel", "")
+        return real(folder, *args)
+
+    monkeypatch.setattr(ship, "github", github)
+    build.main("start", "feature")
+    shown = capsys.readouterr().out
+    assert "Nothing was cancelled, because feature is being merged at this moment" in shown
+    assert "feature is shipped" in shown
+
+
+def test_restore_and_wrong_do_not_wait_for_a_call_that_ships(broken, monkeypatch, capsys):
+    monkeypatch.setattr("sys.stdin", io.StringIO("The page is empty."))
+    with build.alone(*broken.shipped.where):
+        decide.main("restore", "")
+        with pytest.raises(StateError, match="Nothing was recorded, because buildmax ships"):
+            build.main("wrong", "feature")
+    assert "still being put online" in capsys.readouterr().out
+    assert broken.said("rollback") == []
+    decide.main("restore", "")
+    assert len(broken.said("rollback")) == 1

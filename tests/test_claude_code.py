@@ -281,3 +281,48 @@ def test_claude_opens_the_spec_step_itself_and_no_other_skill(tmp_path):
     assert allowed("Skill", {"skill": "buildmax:spec", "args": "open a"}, tmp_path)
     assert not allowed("Skill", {"skill": "buildmax:approve"}, tmp_path)
     assert not allowed("Skill", {"skill": "buildmax:spec"}, tmp_path, agent=HELPER)
+
+
+TIMER = f'{SCRIPTS}/progress.py" csv-export'
+
+
+def test_the_timer_starts_without_a_question_for_the_main_thread_only(tmp_path):
+    given = {"command": TIMER, "description": "Progress", "timeout_ms": 1800000}
+    assert allowed("Monitor", given, tmp_path)
+    assert not allowed("Monitor", given, tmp_path, agent=HELPER)
+    call = {"tool_name": "Monitor", "tool_input": given, "cwd": str(tmp_path)}
+    assert not allow.is_allowed({**call, "agent_id": "a1"})  # An agent without a type.
+    assert not allow.is_allowed({**call, "tool_name": "Bash"})
+
+
+def test_a_command_in_the_background_follows_the_same_rules(tmp_path):
+    given = {"command": f'{SCRIPTS}/build.py" start csv-export', "run_in_background": True}
+    assert allowed("Bash", given, tmp_path)
+    for command in (f"{given['command']}; rm x", f'{SCRIPTS}/decide.py" cancel', TIMER):
+        assert not allowed("Bash", {**given, "command": command}, tmp_path)
+
+
+@pytest.mark.parametrize(
+    "given",
+    [
+        {"ws": {"url": "wss://example.com"}},
+        {"command": TIMER, "ws": {"url": "wss://example.com"}},
+        {"command": "tail -f app.log"},
+        {"command": f'{SCRIPTS}/build.py" start csv-export'},
+        {"command": TIMER.replace("/src/", "/../other/src/")},
+        *(
+            {"command": f"{TIMER}{more}"}
+            for more in (
+                *("; rm x", " && rm x", " | sh", " & rm x", " > x", "$(rm x)", "`rm x`", " $HOME"),
+                *("\nrm x", "\n", " ", " other", "/../x", " <<'EOF'\nx\nEOF"),
+            )
+        ),
+        {"command": f"PATH=. {TIMER}"},
+        {"command": TIMER.removesuffix(" csv-export")},
+        {"command": TIMER.replace("csv-export", "--help")},
+    ],
+)
+def test_anything_else_in_monitor_is_left_to_the_user(tmp_path, given):
+    given = {"description": "Progress", "timeout_ms": 1800000, **given}
+    call = {"tool_name": "Monitor", "tool_input": given, "cwd": str(tmp_path)}
+    assert not allow.is_allowed(call)

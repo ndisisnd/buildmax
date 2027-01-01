@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from conftest import SPEC, read_worktrees
 
-from buildmax import approve, log, spec, state
+from buildmax import approve, log, progress, spec, state
 
 ROOT = Path(__file__).parents[1]
 APPROVE = (ROOT / "skills/approve/SKILL.md").read_text()
@@ -136,9 +136,9 @@ def test_a_new_feature_gets_its_branch_and_loses_no_work(repo):
     assert str(repo.folder / "docs/specs/csv-export.md") in shown
     assert (ROOT / "skills/spec/template.md").read_text() in shown
     assert branch(repo) == "csv-export"
-    assert state.load(repo.common_dir) == {
-        "csv-export": {"step": "spec", "tickets": {}, "main": "main"}
-    }
+    saved = state.load(repo.common_dir)
+    del saved["csv-export"]["progress"]
+    assert saved == {"csv-export": {"step": "spec", "tickets": {}, "main": "main"}}
     assert (repo.folder / "first").read_text() == "changed"
     assert (repo.folder / "notes").read_text() == "new"
     assert logged(repo, "csv-export") == [("open spec", "passed")]
@@ -285,3 +285,35 @@ def test_approving_twice_adds_nothing(approved):
         "Nothing to approve: you have approved this spec, and it did not change since."
     )
     assert logged(approved) == [("approve spec", "passed")]
+
+
+# The progress
+
+
+def test_a_spec_shows_a_block_when_it_opens_when_it_waits_and_when_it_is_sound(repo):
+    repo.git("branch", "-m", "main")
+    shown = run_spec(repo.folder, "open", "feature")
+    assert shown.index("progress.py") < shown.index("Opened feature.")
+    assert shown.startswith("Show the user this block first")  # More work follows in this turn.
+    assert shown.index("  33%\nSpec: feature, 0 min") < shown.index("progress.py")
+    repo.write_spec(SPEC.replace("| Minor |", "| |"))
+    assert "%" not in run_spec(repo.folder, "check")  # It goes on, so the timer shows the next one.
+    repo.write_spec(SPEC.replace("Assumed: this month.", "Blocking."))
+    assert "Now: buildmax waits for your answers." in run_spec(repo.folder, "check")
+    repo.write_spec()
+    assert "  100%\nSpec: feature, 0 min" in run_spec(repo.folder, "check")
+    with state.change(repo.common_dir, "feature") as current:
+        current.update(step="build", approved={})
+    assert "%" not in run_spec(repo.folder, "check")  # A spec that changes ends no build.
+
+
+def test_a_spec_opens_and_is_checked_without_its_progress(repo, monkeypatch, capsys):
+    repo.git("branch", "-m", "main")
+    monkeypatch.chdir(repo.folder)
+    monkeypatch.setattr(progress, "change", lambda *_: 1 / 0)
+    spec.main("open", "feature")
+    repo.write_spec()
+    spec.main("check")
+    shown = capsys.readouterr().out
+    assert shown.startswith("Opened feature.")
+    assert "is sound" in shown

@@ -12,7 +12,9 @@ It always ends with success, because Claude Code would show a failed command as 
 
 import os
 import re
+import signal
 import sys
+from contextlib import suppress
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -44,7 +46,21 @@ def cancel(common_dir, feature, ticket_id):
             waiting = [id for id, ticket in tickets.items() if ticket_id in ticket["after"]]
         else:
             hit = [id for id, ticket in tickets.items() if ticket["status"] != "done"]
+            call = build.running_call(common_dir, feature)
+            if call and current.get("release", {}).get("merging") == call:
+                raise StateError(
+                    f"Nothing was cancelled, because {feature} is being merged at this moment. buildmax "
+                    "tells you in a moment how that ended."
+                )
+            if call:  # Else it could still open a preview or ship.
+                with suppress(ProcessLookupError):
+                    os.kill(call, signal.SIGTERM)
+            if (
+                current.get("preview", {}).get("outcome") == "accepted"
+            ):  # So is the go-ahead to ship.
+                current["preview"]["outcome"] = None
             current.update(step="spec", tickets={})
+            current.pop("progress", None)  # Its timer ends, and the next build has a new clock.
         branches = [tickets[id]["branch"] for id in hit if tickets[id].get("branch")]
         left = build.to_build(current, current["approved"])
     if not ticket_id:
@@ -148,19 +164,23 @@ def main(action, text):
         if name not in state.load(common_dir):
             name, rest = "", f"{name} {rest}".strip()
         feature = state.find(common_dir, branch, name)
-        go_on = f"\n\nNext: {build.go_on(feature)}"
+
+        def begin():
+            return f"\n\nNext: {build.begin(common_dir, feature)}"
+
         if action == "restore":
             print(release.restore(common_dir, feature))
         elif "-" in ticket_id:
-            print(judge(common_dir, feature, ticket_id, rest, accept=action == "cancel") + go_on)
+            print(judge(common_dir, feature, ticket_id, rest, accept=action == "cancel") + begin())
         elif action == "retry":
-            print(retry(common_dir, feature, ticket_id, rest) + go_on)
+            print(retry(common_dir, feature, ticket_id, rest) + begin())
         elif ticket_id and rest:
-            print(let_pass(common_dir, feature, ticket_id, rest) + go_on)
+            print(let_pass(common_dir, feature, ticket_id, rest) + begin())
         elif rest:
             print(f"Nothing was cancelled, because `{rest}` is not a ticket or an open feature.")
         else:
-            print(cancel(common_dir, feature, ticket_id) + (go_on if ticket_id else ""))
+            go_on = f"\n\nNext: {build.go_on(feature)}" if ticket_id else ""
+            print(cancel(common_dir, feature, ticket_id) + go_on)
     except StateError as reason:
         print(reason)
 

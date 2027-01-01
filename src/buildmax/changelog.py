@@ -4,7 +4,7 @@ import os
 import re
 from datetime import date
 
-from buildmax import build, log, scans, setup_repo, spec
+from buildmax import build, log, progress, scans, setup_repo, spec
 from buildmax.branches import ask_git, commit_all, head_of
 from buildmax.state import StateError, change
 
@@ -18,6 +18,8 @@ ENTRY = """The last checks passed. Now write the changelog entry of the whole fe
 - `<path>`: <Added, Changed, Fixed or Removed, and what. A line for each file that matters>
 EOF
 
+This also runs the checks again and ships, which can take many minutes: run it in the background, without a timeout, end your turn, and read its output when it has ended.
+
 The changed files: {files}
 What the commits say:
 
@@ -30,7 +32,8 @@ def ask(here):
     commits = ask_git(here.folder, "log", "--reverse", "--no-merges", "--format=%B", span).stdout
     command = f"{build.SCRIPT} entry {here.feature}"
     files = ", ".join(changed(here))[:3000]
-    return ENTRY.format(command=command, files=files, commits=commits[:12000])
+    shown = progress.work(here.common_dir, here.feature, "entry")
+    return build.under(shown, [ENTRY.format(command=command, files=files, commits=commits[:12000])])
 
 
 def changed(here):

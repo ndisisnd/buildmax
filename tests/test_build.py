@@ -2,12 +2,13 @@ import json
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 from conftest import SPEC, Programs
 
-from buildmax import approve, branches, build, decide, log, state
+from buildmax import approve, branches, build, decide, log, progress, state
 
 SCRIPT = Path(build.__file__)
 CALM = SPEC.replace("Journey: critical", "Journey: not critical")
@@ -200,7 +201,8 @@ def test_the_command_splits_the_spec_and_shows_the_tickets_again(repo, tmp_path)
     shown = run("split", "feature", tickets=f"{first}\n{second}")
     assert "T1. Download: a month\n   Small: It's one screen.\n" in shown
     assert "   Criteria: CSV-1.2, CSV-1.3\n   Waits for: T1\n" in shown
-    assert shown in run("check", "")
+    assert shown.count("Build: feature, 0 min") == 1
+    assert shown.partition("\n\nNext: ")[0] in run("check", "")
     shown = run("start", "feature")
     assert re.search(
         r'T1\. .*helper.py" brief T1 feature\nT2\. Names: waits for T1', shown, re.DOTALL
@@ -474,3 +476,103 @@ def test_tickets_off_waits_for_the_users_own_files(repo):
     with pytest.raises(state.StateError, match="notes"):
         split(repo, None)
     assert state.load(repo.common_dir)["feature"]["step"] == "spec"
+
+
+# One call at a time, and its progress
+
+HOLD = """
+import sys, time
+from buildmax import build, state
+with build.alone(sys.argv[1], "feature"):
+    print("holds", flush=True)
+    try:
+        sys.stdin.readline()
+        with state.change(sys.argv[1], "feature") as current:
+            build.finish_ticket(current, "T1")
+    finally:
+        print("cleaned", flush=True)
+"""
+
+
+@pytest.fixture
+def held(open_build, monkeypatch):
+    """Another call that works on the feature, until it gets a line. Then it finishes T1."""
+    monkeypatch.chdir(open_build.folder)
+    pipes = {"stdin": subprocess.PIPE, "stdout": subprocess.PIPE, "text": True}
+    process = subprocess.Popen([sys.executable, "-c", HOLD, open_build.common_dir], **pipes)
+    assert process.stdout.readline() == "holds\n"
+    yield process
+    process.kill()
+    process.communicate()
+
+
+def test_a_second_call_waits_and_goes_on_from_the_new_state(open_build, held, capsys):
+    command = [sys.executable, str(SCRIPT), "start", "feature"]
+    second = subprocess.Popen(command, stdout=subprocess.PIPE, text=True)
+    with pytest.raises(subprocess.TimeoutExpired):
+        second.wait(0.4)
+    build.main("check")  # What the user types does not wait.
+    assert "works on feature already" in capsys.readouterr().out
+    held.communicate("go\n")
+    shown = second.communicate(timeout=20)[0]
+    assert "Built: CSV-1.1" in shown
+    assert "brief T1" not in shown
+    assert "brief T2 feature" in shown
+
+
+def test_cancel_stops_a_call_at_once_and_a_waiting_one_begins_nothing(open_build, held, capsys):
+    decide.main("cancel", "")
+    assert held.communicate(timeout=5)[0] == "cleaned\n"
+    assert saved(open_build) == {}  # It did not go on.
+    with pytest.raises(state.StateError, match="not being built now"):
+        build.main("start", "feature")
+    decide.main("cancel", "")
+    assert "nothing to cancel" in capsys.readouterr().out
+
+
+def test_cancel_of_one_ticket_leaves_the_call_alone(open_build, held):
+    decide.main("cancel", "T2")
+    assert held.poll() is None
+    assert "stopped" in saved(open_build)["T2"]
+
+
+def test_a_build_shows_a_block_at_its_start_and_when_it_waits(repo, monkeypatch, capsys):
+    def run(*args):
+        build.main(*args)
+        return capsys.readouterr().out
+
+    repo.approved_spec()
+    monkeypatch.chdir(repo.folder)
+    shown = run("check", "")
+    assert shown.index("end your turn with this") < shown.index("  0%\nBuild: feature, 0 min")
+    assert shown.index("  0%\nBuild") < shown.index("progress.py")
+    assert shown.index("progress.py") < shown.index("buildmax:helper")
+    assert "%" not in run("start", "feature")
+    decide.main("cancel", "T1")
+    assert "min\n" not in capsys.readouterr().out
+    shown = run("start", "feature")
+    assert "Now: buildmax waits for your decision about T1." in shown
+    assert "progress.py" not in shown
+    decide.main("retry", "T1")
+    shown = capsys.readouterr().out
+    assert shown.index("Next: ") < shown.index("progress.py") < shown.index("`run_in_background`")
+
+    monkeypatch.setattr(build, "next_steps", lambda *_: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        build.main("start", "feature")
+    assert "buildmax waits for your help" in capsys.readouterr().out
+
+
+def test_a_build_goes_on_without_its_progress(repo, monkeypatch, capsys):
+    repo.approved_spec()
+    monkeypatch.chdir(repo.folder)
+    monkeypatch.setattr(progress, "change", lambda *_: 1 / 0)
+    build.main("check")
+    decide.main("cancel", "T1")
+    build.main("start", "feature")
+    decide.main("retry", "T1")
+    build.main("start", "feature")
+    shown = capsys.readouterr().out
+    assert "%" not in shown
+    assert shown.count("as few helpers") == 2
+    assert "/buildmax:retry T1" in shown
