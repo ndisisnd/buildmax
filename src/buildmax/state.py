@@ -47,6 +47,7 @@
             "best": <the highest percentage that was shown>,
             "worked": <seconds of work until the clock stopped last>,
             "since": <when it started again>,  # Only while work goes on.
+            "marks": <how many times 5 minutes of work the timer has shown>,
             "step": <the one that comes now>,
             "now": <what a script does>, "process": <the number of that script's process>,
             "waits": <what buildmax needs from the user>, "finished": True}}}  # Only when so.

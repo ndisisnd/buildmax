@@ -1,4 +1,4 @@
-"""The progress block of a stage:
+"""The progress block of a stage, and the timer that shows it every 5 minutes of work:
 
     ▓▓▓▓▓▓▓▓▓▓▓▓░░░░░░░░  60%
     Build: csv-export, 15 min
@@ -9,18 +9,33 @@
 The stage scripts call `work`, `wait` and `finish`, and print what these return. A fault in here never
 reaches them: it goes to the log, and there is no block. None of the three may be called inside
 `state.change`, because each of them takes the same lock.
+
+Claude Code's Monitor tool runs this file as the timer, with the name of the feature. It prints nothing
+but blocks, because each line wakes the main thread.
 """
 
+import fcntl
 import functools
 import os
+import sys
 import time
 from datetime import datetime
 
-from buildmax import build, crash
-from buildmax.state import change
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from buildmax import build, crash, state
+from buildmax.state import StateError, change
+
+EVERY = 300  # Seconds of work between two blocks.
+PAUSE = 5  # Seconds until the timer looks again.
 WIDTH = 20
 SHOW = "Show the user this block first, exactly as it is, in a code block:\n\n{}\n"
+TIMER = (
+    "Start this command with the Monitor tool, as it is, with a timeout_ms of 1800000. Show the user "
+    "each block that it prints, exactly as it is, in a code block. Start it again only when it was "
+    "stopped at its time limit, and not when it ended by itself:\n   {} {}"
+)
+COMMAND = f'python3 -I -S "{os.path.abspath(__file__)}"'
 # For each step: what is done before it, who is at it while no script runs, and what comes next. The
 # steps of a build are its criteria, the review and the preview.
 STEPS = {
@@ -54,7 +69,8 @@ def _harmless(action):
 
 @_harmless
 def work(common_dir, feature, step=None, now=None):
-    """Note that the work goes on. Return the block when a stage begins.
+    """Note that the work goes on. Return the block when a stage begins, and the command of the timer
+    when none runs.
 
     `step` is the one that comes now: one of STEPS, or "preview" when the review of a build is over.
     `now` is what this script itself does, as in "the acceptance tests run". It holds until the next
@@ -66,6 +82,9 @@ def work(common_dir, feature, step=None, now=None):
         kept.update(step=step, now=now, process=os.getpid())
         kept.setdefault("since", time.time())
         shown = [SHOW.format(_block(feature, current))] if kept is not before else []
+    with open(_lock_path(common_dir, feature), "w") as file:
+        if _take(file):
+            shown.append(TIMER.format(COMMAND, feature))
     return "\n".join(shown)
 
 
@@ -109,7 +128,7 @@ def _kept(current, *, again=True):
     """Return what is kept of this stage. Another stage starts anew, and so does a finished one."""
     kept, stage = current.get("progress"), _stage(current)
     if not kept or kept["stage"] != stage or (again and "finished" in kept):
-        kept = current["progress"] = {"stage": stage, "best": 0, "worked": 0}
+        kept = current["progress"] = {"stage": stage, "best": 0, "worked": 0, "marks": 0}
     return kept
 
 
@@ -268,3 +287,67 @@ def _is_alive(process):
     except OSError:
         return False
     return True
+
+
+# The timer
+
+
+def timer(common_dir, feature):
+    """Print a block for every 5 minutes of work, until the stage waits for the user or is finished.
+
+    Ends at once when another timer runs for this feature.
+    """
+    # Asked again without the lock: `work` starts no timer as long as this one holds it.
+    while _due(common_dir, feature) is not None:
+        with open(_lock_path(common_dir, feature), "w") as file:
+            # More than once, because `work` holds the lock for a moment to see if a timer runs.
+            if not any(_take(file) or time.sleep(0.05) for _ in range(5)):
+                return
+            while (due := _due(common_dir, feature)) is not None:
+                shown = due and _mark(common_dir, feature)
+                if shown:
+                    print(shown, flush=True)
+                time.sleep(PAUSE)
+
+
+def _due(common_dir, feature):
+    """Return whether it is time for a block, or None when no work goes on."""
+    try:
+        current = state.load(common_dir).get(feature)
+    except StateError:  # Somebody may repair the file. The scripts of the stage tell about it.
+        return False
+    kept = current and current.get("progress")
+    # A cancelled stage did not say that it ends.
+    if not kept or "since" not in kept or kept["stage"] != _stage(current):
+        return None
+    return _worked(kept) // EVERY > kept["marks"]
+
+
+def _mark(common_dir, feature):
+    """Return the block that is due, and keep that it was shown, also for the next timer."""
+    try:
+        with change(common_dir, feature) as current:
+            kept = current["progress"]
+            if "since" not in kept:  # Since a moment ago.
+                return ""
+            kept["marks"] = _worked(kept) // EVERY
+            return _block(feature, current)
+    except StateError:
+        return ""
+
+
+def _lock_path(common_dir, feature):
+    return os.path.join(common_dir, "buildmax", f"timer-{feature}.lock")
+
+
+def _take(file):
+    """Return whether the lock was free. The system drops it when the process ends, also if killed."""
+    try:
+        fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    return True
+
+
+if __name__ == "__main__":
+    _harmless(timer)(next(state.common_dirs(os.getcwd()), ""), *sys.argv[1:])

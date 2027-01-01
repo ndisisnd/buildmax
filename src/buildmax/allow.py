@@ -3,6 +3,7 @@
 - reading the bundled kermit skill, which lies outside the user's project;
 - buildmax's own scripts for a build, but not the ones that only the user starts;
 - opening the spec step, which approves nothing;
+- the timer that shows the progress, in the Monitor tool of the main thread;
 - for a helper: to read and edit in the folder of a ticket that is being built.
 
 Claude Code runs this PermissionRequest hook (see hooks/hooks.json) only when it is about to ask.
@@ -29,6 +30,10 @@ SCRIPT = re.compile(
     r"(?:[ \w.,-]*|(?<=helper\.py\") (?:brief|code)(?: +(?:[\w.,/-]+|'[^'\n]*',?))*)"
     r"( <<'EOF'\n(?:(?!EOF\n).*\n)*EOF)?\s*"
 )
+# One line with the name of a feature. Nothing may follow it, not even a space.
+TIMER = re.compile(
+    rf'python3 -I -S "{re.escape(ROOT)}/src/buildmax/progress\.py" [a-z0-9]+(?:-[a-z0-9]+)*'
+)
 
 
 def is_allowed(call):
@@ -39,6 +44,9 @@ def is_allowed(call):
     if tool == "Bash":
         found = SCRIPT.fullmatch(given["command"])
         return bool(found) and agent == RUNS[found[1]]
+    if tool == "Monitor":  # Any other input, such as `ws`, could open something else.
+        known = given.keys() <= {"command", "description", "timeout_ms"}
+        return known and not call.get("agent_id") and bool(TIMER.fullmatch(given["command"]))
     path = os.path.join(call["cwd"], given.get("file_path") or given["notebook_path"])
     # A ".." after a symlink means one file to the system and another if dropped as text first.
     paths = {os.path.realpath(path), os.path.realpath(os.path.normpath(path))}

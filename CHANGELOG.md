@@ -4,6 +4,17 @@ All notable changes to this project will be documented here.
 
 ## 2027-01-01
 
+### [27] — Time the progress block, every 5 minutes of work
+
+A timer can now print the progress block every 5 minutes while buildmax works, and it stops when buildmax waits for the user. It starts without a permission question, and every other command of that kind is still left to the user. Nothing starts it yet. This is phase 3 of the plan.
+
+Spec: buildmax-v0.3.0 (.nxtup/in progress/buildmax-v0.3.0.md)
+
+- `src/buildmax/progress.py`: Added the timer, which runs in Claude Code's Monitor tool. Each feature has one at most, and `work` prints its command when none runs
+- `src/buildmax/state.py`: Added how many blocks the timer has shown, so that a new timer repeats none
+- `src/buildmax/allow.py`, `hooks/hooks.json`: Security: allowed exactly this command in Monitor, and only for the main thread
+- `tests/test_progress.py`, `test_claude_code.py`: Added tests of these
+
 ### [26] — Write a progress block from what is really saved
 
 buildmax can now write a short block that says how far a spec, a build or a release is, what is done, what happens now and what comes next. It is made from the saved state, so it never claims something that did not happen. Nothing shows it yet. This is phase 2 of the plan.

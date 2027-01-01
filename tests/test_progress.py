@@ -1,11 +1,14 @@
+import json
+import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
 
-from buildmax import build, helper, log, preview, progress, review, state
+from buildmax import allow, build, helper, log, preview, progress, review, state
 
 NAMES = ("CSV-1.1", "CSV-1.2", "CSV-2.1")
 BUILDING = {"status": "building", "branch": "csv", "base": "x", "after": []}
@@ -306,3 +309,113 @@ def test_a_fault_never_reaches_the_stage(csv):
     assert "no such step" in log.rows(*csv.where)[-1]["detail"]
     Path(csv.common_dir, "buildmax/state.json").write_text("{")
     assert call_all(*csv.where) == ("", "", "")
+
+
+# The timer
+
+QUICK = """
+import sys
+from buildmax import progress
+progress.EVERY, progress.PAUSE = 0.2, 0.02
+progress.timer(sys.argv[1], "csv")
+"""
+
+
+@pytest.fixture
+def timers(repo):
+    """Return a function that starts a timer with a short interval, for a feature that is at work."""
+    feature, started = Feature(repo.common_dir), []
+    feature.building("CSV-1.1")
+    progress.work(*feature.where)
+
+    def start():
+        command = [sys.executable, "-c", QUICK, repo.common_dir]
+        pipes = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE}
+        started.append(subprocess.Popen(command, text=True, **pipes))
+        return started[-1]
+
+    start.feature = feature
+    yield start
+    for process in started:
+        process.kill()
+        process.communicate()
+
+
+def read_block(timer):
+    return [timer.stdout.readline().rstrip("\n") for _ in range(5)]
+
+
+def test_the_timer_shows_blocks_until_the_stage_waits(timers):
+    timer = timers()
+    first = read_block(timer)
+    assert (percent(first), first[1]) == (20, "Build: csv, 0 min")
+    assert state.load(timers.feature.common_dir)["csv"]["progress"]["marks"] >= 1
+    read_block(timer)
+    progress.wait(*timers.feature.where, "you")
+    _, noise = timer.communicate(timeout=5)
+    assert (timer.returncode, noise) == (0, "")
+    late = timers()
+    assert late.communicate(timeout=5) == ("", "")  # Nothing goes on, so nothing comes.
+    assert "Monitor" in progress.work(*timers.feature.where)
+    assert percent(read_block(timers())) == 20
+
+
+def test_one_timer_runs_for_a_feature_and_a_killed_one_leaves_its_place(timers):
+    both = [timers(), timers()]
+    while all(each.poll() is None for each in both):
+        time.sleep(0.01)
+    [runs] = [each for each in both if each.poll() is None]
+    [other] = [each for each in both if each is not runs]
+    assert other.communicate() == ("", "")
+    read_block(runs)
+    assert progress.work(*timers.feature.where) == ""  # No second command.
+    runs.kill()
+    runs.wait()
+    assert "Monitor" in progress.work(*timers.feature.where)
+    assert percent(read_block(timers())) == 20
+
+
+def test_a_damaged_state_is_waited_out_and_a_missing_one_ends_the_timer(timers):
+    timer = timers()
+    read_block(timer)
+    path = Path(timers.feature.common_dir, "buildmax/state.json")
+    good = path.read_text()
+    path.write_text('{"csv": {')
+    time.sleep(0.3)
+    assert timer.poll() is None
+    path.write_text(good)
+    shown = [read_block(timer) for _ in range(3)]
+    assert all(percent(each) == 20 for each in shown)
+    path.unlink()
+    assert timer.communicate(timeout=5)[1] == ""
+    assert timer.returncode == 0
+
+
+def test_a_cancelled_build_ends_the_timer_by_itself(csv):
+    csv.building()
+    progress.work(*csv.where)
+    csv.now += 299
+    assert progress._due(*csv.where) is False
+    csv.now += 1
+    assert progress._due(*csv.where) is True
+    assert progress._mark(*csv.where).split("\n")[1] == "Build: csv, 5 min"
+    assert progress._due(*csv.where) is False
+    csv.set(step="spec", tickets={})
+    assert progress._due(*csv.where) is None
+
+
+def test_the_printed_command_is_allowed_and_runs(csv, repo):
+    shown = progress.work(*csv.where)
+    command = shown.split("\n")[-1].strip()
+    given = {"command": command, "description": "x", "timeout_ms": 1800000}
+    call = {"tool_name": "Monitor", "tool_input": given, "cwd": str(repo.folder)}
+    assert allow.is_allowed(json.loads(json.dumps(call)))
+    progress.finish(*csv.where)
+    done = subprocess.run(
+        ["/bin/sh", "-c", command],
+        cwd=repo.folder,
+        capture_output=True,
+        check=True,
+        env={**os.environ, "LC_ALL": "C"},
+    )
+    assert (done.stdout, done.stderr) == (b"", b"")
