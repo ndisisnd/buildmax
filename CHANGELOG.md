@@ -4,6 +4,18 @@ All notable changes to this project will be documented here.
 
 ## 2027-01-01
 
+### [37] — Approve a spec in your own words
+
+After reading a spec, you can now reply "approved", "lgtm" or "let's go" and buildmax records the approval. It does not start the build, and the command still works.
+
+Spec: buildmax-v0.3.2 (.nxtup/in progress/buildmax-v0.3.2.md)
+
+- `skills/approve/SKILL.md`: Claude can now start the skill; the description says when it must and must not
+- `skills/spec/SKILL.md`: Ask for approval in any words, and say which replies are not a yes
+- `src/buildmax/allow.py`: No permission question for the main thread with no argument or a plain feature name
+- `src/buildmax/approve.py`: Opening comment
+- `tests/test_spec.py`, `tests/test_claude_code.py`: Tests for the above
+
 ### [36] — Plan a change before building it
 
 Every change to how buildmax works is now planned with /nxtup before any file is edited.

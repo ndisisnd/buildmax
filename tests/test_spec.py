@@ -227,12 +227,14 @@ def test_two_specs_cannot_share_a_prefix(repo):
     assert "other.md" in run_spec(repo.folder, "check")
 
 
-def test_only_the_user_starts_the_approval_and_its_command_needs_no_prompt():
-    assert "\ndisable-model-invocation: true\n" in APPROVE
+def test_claude_can_start_the_approval_and_its_command_needs_no_prompt():
+    assert "disable-model-invocation" not in APPROVE  # A yes in the user's own words is enough.
     script = COMMAND.rsplit(" ", 1)[0]
     assert f'{script} "$ARGUMENTS"' == COMMAND
     assert f"\nallowed-tools: Bash({script} *)\n" in APPROVE
-    assert "approve.py" not in (ROOT / "skills/spec/SKILL.md").read_text()
+    step = (ROOT / "skills/spec/SKILL.md").read_text()
+    assert "`buildmax:approve`" in step
+    assert "approve.py" not in step  # Both ways go through the skill.
 
 
 def test_the_user_approves_the_spec_and_later_only_what_changed(repo, tmp_path):

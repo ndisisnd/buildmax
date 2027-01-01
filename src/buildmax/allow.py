@@ -3,6 +3,7 @@
 - reading the bundled kermit skill, which lies outside the user's project;
 - buildmax's own scripts for a build, but not the ones that only the user starts;
 - opening the spec step, which approves nothing;
+- recording in the main thread that the user approved a spec, with no more than a feature's name;
 - the timer that shows the progress, in the Monitor tool of the main thread;
 - for a helper: to read and edit in the folder of a ticket that is being built.
 
@@ -30,16 +31,18 @@ SCRIPT = re.compile(
     r"(?:[ \w.,-]*|(?<=helper\.py\") (?:brief|code)(?: +(?:[\w.,/-]+|'[^'\n]*',?))*)"
     r"( <<'EOF'\n(?:(?!EOF\n).*\n)*EOF)?\s*"
 )
+NAME = r"[a-z0-9]+(?:-[a-z0-9]+)*"  # Of a feature.
 # One line with the name of a feature. Nothing may follow it, not even a space.
-TIMER = re.compile(
-    rf'python3 -I -S "{re.escape(ROOT)}/src/buildmax/progress\.py" [a-z0-9]+(?:-[a-z0-9]+)*'
-)
+TIMER = re.compile(rf'python3 -I -S "{re.escape(ROOT)}/src/buildmax/progress\.py" {NAME}')
 
 
 def is_allowed(call):
     tool, given = call["tool_name"], call["tool_input"]
     agent = call.get("agent_type") if call.get("agent_id") else None
     if tool == "Skill":
+        if given["skill"] == "buildmax:approve":  # Its argument becomes a part of a shell command.
+            plain = re.fullmatch(f"(?:{NAME})?", given.get("args", ""))
+            return bool(plain) and not call.get("agent_id")
         return given["skill"] == "buildmax:spec" and not agent
     if tool == "Bash":
         found = SCRIPT.fullmatch(given["command"])
