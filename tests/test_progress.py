@@ -1,9 +1,12 @@
 import json
 import os
 import re
+import select
+import signal
 import subprocess
 import sys
 import time
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
@@ -43,6 +46,15 @@ class Feature:
         """Return the block as the timer would show it now."""
         with state.change(*self.where) as current:
             return progress._block("csv", current).split("\n")
+
+
+@pytest.fixture(autouse=True)
+def no_session(tmp_path, monkeypatch):
+    """Forget the Claude Code that runs these tests, and the watches of this computer."""
+    monkeypatch.delenv("CLAUDE_PID", raising=False)
+    (tmp_path / "watches").mkdir()
+    monkeypatch.setenv("TMPDIR", str(tmp_path / "watches"))
+    monkeypatch.setattr(progress.tempfile, "tempdir", str(tmp_path / "watches"))
 
 
 @pytest.fixture
@@ -428,3 +440,257 @@ def test_the_printed_command_is_allowed_and_runs(csv, repo):
         env={**os.environ, "LC_ALL": "C"},
     )
     assert (done.stdout, done.stderr) == (b"", b"")
+
+
+# The session watch
+
+LOOKS_OFTEN = """
+import sys
+from buildmax import progress
+progress.PAUSE = 0.02
+"""
+WATCH = LOOKS_OFTEN + "progress.watch(sys.argv[1])"
+TIMER = LOOKS_OFTEN + "progress.timer(sys.argv[1], 'csv')"
+PARENT = """
+import subprocess, sys
+subprocess.Popen([sys.executable, "-c", *sys.argv[1:]])
+input()
+"""
+
+
+class Sessions:
+    """Claude Code sessions on one computer. The test itself is in one of them at a time."""
+
+    def __init__(self, repo, monkeypatch):
+        self.repo, self.monkeypatch, self.started = repo, monkeypatch, []
+
+    def enter(self, number):
+        self.monkeypatch.setenv("CLAUDE_PID", str(number))
+
+    def start(self, *command):
+        pipes = dict.fromkeys(("stdin", "stdout", "stderr"), subprocess.PIPE)
+        self.started.append(subprocess.Popen(command, start_new_session=True, **pipes))
+        return self.started[-1]
+
+    def watch(self, number, folder=None, seen=True):
+        """Start the watch of a session, and wait until `work` can see it."""
+        self.enter(number)
+        watch = self.start(sys.executable, "-c", WATCH, str(folder or self.repo.folder))
+        if seen:
+            until(lambda: progress._is_watched(self.repo.common_dir))
+        return watch
+
+    def timer(self):
+        return self.start(sys.executable, "-c", TIMER, self.repo.common_dir)
+
+    def work(self, feature="csv"):
+        """Let the work go on, and return whether that asks for a timer."""
+        return "Monitor" in progress.work(self.repo.common_dir, feature)
+
+    def five_minutes(self, feature="csv"):
+        with state.change(self.repo.common_dir, feature) as current:
+            current["progress"]["since"] -= progress.EVERY
+
+
+@pytest.fixture
+def sessions(repo, monkeypatch):
+    sessions = Sessions(repo, monkeypatch)
+    yield sessions
+    for process in sessions.started:
+        with suppress(ProcessLookupError, PermissionError):  # Also what it started itself.
+            os.killpg(process.pid, signal.SIGKILL)
+        process.communicate()
+
+
+@pytest.fixture
+def building(sessions):
+    feature = Feature(sessions.repo.common_dir)
+    feature.building("CSV-1.1")
+    return feature
+
+
+def until(is_so):
+    end = time.monotonic() + 10
+    while not is_so():
+        assert time.monotonic() < end
+        time.sleep(0.01)
+
+
+def message(process):
+    """Return what comes at once, as Claude Code takes it."""
+    assert select.select([process.stdout], [], [], 10)[0]
+    return os.read(process.stdout.fileno(), 65536).decode()
+
+
+def is_silent(*processes):
+    pipes = [pipe for each in processes for pipe in (each.stdout, each.stderr)]
+    return not select.select(pipes, [], [], 0.3)[0] and all(
+        each.poll() is None for each in processes
+    )
+
+
+def files_in(folder):
+    return {path: path.stat().st_mtime_ns for path in folder.rglob("*")}
+
+
+def test_the_watch_is_silent_while_a_stage_waits_and_goes_on_by_itself(sessions, building):
+    watch = sessions.watch(1001)
+    assert not sessions.work()
+    assert is_silent(watch)
+    sessions.five_minutes()
+    told, *lines = message(watch).splitlines()
+    assert told.startswith("buildmax progress, ")
+    assert (percent(lines), lines[1]) == (20, "Build: csv, 5 min")
+    progress.wait(*building.where, "you")
+    assert is_silent(watch)
+    assert not sessions.work()
+    sessions.five_minutes()
+    assert "Build: csv, 10 min" in message(watch)
+    progress.finish(*building.where)
+    assert is_silent(watch)
+
+
+def test_only_the_session_that_does_the_work_shows_it_and_only_once(sessions, building):
+    one, two = sessions.watch(1001), sessions.watch(1002)
+    for number, at_work in ((1001, one), (1002, two), (1001, one)):
+        sessions.enter(number)
+        assert not sessions.work()
+        sessions.five_minutes()
+        assert message(at_work).count("Build: csv") == 1
+        assert is_silent(one, two)
+
+
+def test_each_feature_of_a_session_is_due_on_its_own(sessions, building):
+    watch = sessions.watch(1001)
+    state.create(sessions.repo.common_dir, "pdf")
+    assert not sessions.work()
+    assert not sessions.work("pdf")
+    for feature in ("pdf", "csv"):
+        sessions.five_minutes(feature)
+        assert f": {feature}, 5 min" in message(watch)
+        assert is_silent(watch)
+
+
+def test_work_asks_for_a_timer_where_no_watch_of_its_session_runs(sessions, building, tmp_path):
+    sessions.enter(1001)
+    assert sessions.work()  # None ever ran.
+    watch = sessions.watch(1001)
+    assert not sessions.work()
+    sessions.enter(1002)
+    assert sessions.work()
+    sessions.monkeypatch.delenv("CLAUDE_PID")
+    assert sessions.work()
+    sessions.enter(1001)
+    watch.kill()
+    watch.wait()
+    assert sessions.work()
+    (tmp_path / "other").mkdir()
+    subprocess.run(["git", "init", "-q", str(tmp_path / "other")], check=True)
+    sessions.watch(1001, tmp_path / "other", seen=False)
+    until(lambda: progress._is_watched(str(tmp_path / "other/.git")))
+    assert sessions.work()  # The session is in another project.
+    timer = sessions.timer()
+    sessions.five_minutes()
+    assert "Build: csv, 5 min" in message(timer)
+
+
+def test_the_watch_leaves_a_project_without_buildmax_as_it_is(sessions, tmp_path):
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    before = files_in(sessions.repo.folder)
+    watch = sessions.watch(1001)
+    outside = sessions.watch(1002, plain, seen=False)
+    assert is_silent(watch, outside)
+    assert files_in(sessions.repo.folder) == before
+    assert files_in(plain) == {}
+    assert [path.stat().st_size for path in (tmp_path / "watches").iterdir()] == [0]
+
+    sessions.enter(1001)  # Buildmax is new in the one, and git in the other.
+    state.create(sessions.repo.common_dir, "csv")
+    assert not sessions.work()
+    subprocess.run(["git", "init", "-q", str(plain)], check=True)
+    sessions.enter(1002)
+    until(lambda: progress._is_watched(str(plain / ".git")))
+
+
+def test_the_watch_ends_when_claude_code_is_killed(sessions):
+    sessions.enter(1001)
+    command = [sys.executable, "-c", PARENT, WATCH, str(sessions.repo.folder)]
+    claude = sessions.start(*command)
+    until(lambda: progress._is_watched(sessions.repo.common_dir))
+    claude.kill()
+    assert claude.communicate(timeout=10) == (b"", b"")  # The watch has the same pipes.
+    assert not progress._is_watched(sessions.repo.common_dir)
+
+
+def test_the_watch_ends_silently_when_nobody_reads_it(sessions, building):
+    watch = sessions.watch(1001)
+    sessions.work()
+    watch.stdout.close()
+    sessions.five_minutes()
+    assert (watch.wait(timeout=10), watch.stderr.read()) == (0, b"")
+
+
+def test_a_damaged_state_is_waited_out_by_the_watch(sessions, building):
+    watch = sessions.watch(1001)
+    sessions.work()
+    sessions.five_minutes()
+    message(watch)
+    path = Path(building.common_dir, "buildmax/state.json")
+    good = path.read_text()
+    path.write_text('{"csv": {')
+    assert is_silent(watch)
+    assert progress.work(*building.where) == ""
+    path.write_text(good)
+    sessions.five_minutes()
+    assert "Build: csv, 10 min" in message(watch)
+
+
+def test_a_fault_in_the_watch_is_logged_once_and_the_timer_takes_over(sessions, building):
+    watch = sessions.watch(1001)
+    sessions.work()
+    with state.change(*building.where) as current:
+        current["progress"]["marks"] = "x"
+    until(lambda: not progress._is_watched(building.common_dir))
+    assert is_silent(watch)
+    [row] = [each for each in log.rows(*building.where) if each["action"] == "crash"]
+    assert "TypeError" in row["detail"]
+    assert sessions.work()
+
+
+def test_a_watch_that_cannot_take_its_place_is_silent_and_leaves_no_file(sessions):
+    Path(progress._watches()).mkdir()
+    before = files_in(sessions.repo.folder)
+    watch = sessions.watch(1001, seen=False)
+    assert is_silent(watch)
+    assert files_in(sessions.repo.folder) == before
+    state.create(sessions.repo.common_dir, "csv")
+    assert sessions.work()
+
+
+def test_a_timer_makes_room_for_the_watch_and_nothing_shows_twice(sessions, building):
+    sessions.enter(1001)
+    assert sessions.work()
+    timer = sessions.timer()
+    sessions.five_minutes()
+    assert "5 min" in message(timer)
+    watch = sessions.watch(1001)
+    assert timer.communicate(timeout=10) == (b"", b"")
+    assert is_silent(watch)
+    with open(progress._lock_path(*building.where), "w") as file:
+        until(lambda: progress.take(file))
+        sessions.five_minutes()
+        assert is_silent(watch)  # As long as a timer could show it.
+    assert "10 min" in message(watch)
+    assert progress._mark(*building.where) == ""
+
+
+def test_a_timer_ends_when_another_session_takes_over(sessions, building):
+    sessions.enter(1001)
+    sessions.work()
+    timer = sessions.timer()
+    sessions.five_minutes()
+    message(timer)
+    sessions.enter(1002)
+    sessions.work()
+    assert timer.communicate(timeout=10) == (b"", b"")

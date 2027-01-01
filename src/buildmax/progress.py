@@ -10,15 +10,23 @@ The stage scripts call `work`, `wait` and `finish`, and print what these return.
 reaches them: it goes to the log, and there is no block. None of the three may be called inside
 `state.change`, because each of them takes the same lock.
 
-Claude Code's Monitor tool runs this file as the timer, with the name of the feature. It prints nothing
-but blocks, because each line wakes the main thread.
+Two things can show the block while work goes on. Both print nothing else, because each line wakes the
+main thread:
+
+- The session watch, which Claude Code starts with each session (see plugin.json) and never ends before
+  it. It shows every feature that its own session works on.
+- The timer of one feature, in the Monitor tool, which Claude Code ends after 30 minutes. `work` asks for
+  it only where no session watch runs, as in a `claude -p` run.
 """
 
 import fcntl
 import functools
 import os
 import sys
+import tempfile
 import time
+import zlib
+from contextlib import suppress
 from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -41,6 +49,11 @@ TIMER = (
     "Start this command with the Monitor tool, as it is, with a timeout_ms of 1800000. Show the user "
     "each block that it prints, exactly as it is, in a code block. Start it again only when it was "
     "stopped at its time limit. When it ends by itself, do nothing, and do not tell the user:\n   {} {}"
+)
+# The watch says it with each block, because the instructions of the stage can be hours ago.
+WATCHED = (
+    "buildmax progress, which the user asked to see. Show it exactly as it is, in a code block, and "
+    "add nothing:\n{}\n"
 )
 COMMAND = f'python3 -I -S "{os.path.abspath(__file__)}"'
 # For each step: what is done before it, who is at it while no script runs, and what comes next. The
@@ -77,7 +90,7 @@ def _harmless(action):
 @_harmless
 def work(common_dir, feature, step=None, now=None):
     """Note that the work goes on. Return the block when a stage begins, and the command of the timer
-    when none runs.
+    when nothing else shows the progress.
 
     `step` is the one that comes now: one of STEPS, or "preview" when the review of a build is over.
     `now` is what this script itself does, as in "the acceptance tests run". It holds until the next
@@ -86,13 +99,14 @@ def work(common_dir, feature, step=None, now=None):
     with change(common_dir, feature) as current:
         before, kept = current.get("progress"), _kept(current, step)
         kept.pop("waits", None)
-        kept.update(step=step, now=now, process=os.getpid())
+        kept.update(step=step, now=now, process=os.getpid(), claude=_claude())
         kept.setdefault("since", time.time())
         show = SHOW if kept["stage"] == "spec" else SHOW_LAST  # A spec is written in the same turn.
         shown = [show.format(_block(feature, current))] if kept is not before else []
-    with open(_lock_path(common_dir, feature), "w") as file:
-        if take(file):
-            shown.append(TIMER.format(COMMAND, feature))
+    if not _is_watched(common_dir):
+        with open(_lock_path(common_dir, feature), "w") as file:
+            if take(file):
+                shown.append(TIMER.format(COMMAND, feature))
     return "\n".join(shown)
 
 
@@ -309,53 +323,149 @@ def _is_alive(process):
     return True
 
 
-# The timer
+# The timer and the watch
 
 
 def timer(common_dir, feature):
     """Print a block for every 5 minutes of work, until the stage waits for the user or is finished.
 
-    Ends at once when another timer runs for this feature.
+    Ends at once when another timer runs for this feature, or when the session watch shows it: the watch
+    can start a moment later than the first work of a session.
     """
     # Asked again without the lock: `work` starts no timer as long as this one holds it.
     while _due(common_dir, feature) is not None:
         with open(_lock_path(common_dir, feature), "w") as file:
-            # More than once, because `work` holds the lock for a moment to see if a timer runs.
+            # More than once, because others hold the lock for a moment: `work` and the watch.
             if not any(take(file) or time.sleep(0.05) for _ in range(5)):
                 return
             while (due := _due(common_dir, feature)) is not None:
+                if _is_watched(common_dir):
+                    return
                 shown = due and _mark(common_dir, feature)
                 if shown:
                     print(shown, flush=True)
                 time.sleep(PAUSE)
 
 
+def watch(folder):
+    """Print a block for every 5 minutes of work on each feature of this session, until it ends.
+
+    Claude Code ends this process with the session. When Claude Code is killed it cannot, and then this
+    process gets another parent. After a fault it stays and does nothing, because its end could be told
+    to the user.
+    """
+    parent, looks = os.getppid(), _looks(folder)
+    with suppress(BrokenPipeError):  # Nobody reads it any more.
+        while os.getppid() == parent:
+            next(looks, None)
+            time.sleep(PAUSE)
+
+
+def _looks(folder):
+    """Look once at the features for each `next`. The first fault is logged, and is the end."""
+    common_dir = feature = ""
+    try:
+        if not _claude():  # An older Claude Code. Then the sessions cannot be told apart.
+            return
+        while not (common_dir := next(state.common_dirs(folder), "")):
+            yield
+        with open(_watches(), "a") as file:
+            while not _take_place(file, fcntl.LOCK_EX, common_dir):
+                yield
+            while True:
+                os.utime(file.fileno())  # The system deletes temporary files that look unused.
+                with suppress(StateError):  # Somebody may repair the file, as in `_due`.
+                    for feature in state.load(common_dir):
+                        _show_due(common_dir, feature)
+                yield
+    except BrokenPipeError:
+        raise
+    except Exception as error:  # noqa: BLE001 - whatever went wrong.
+        if feature:  # Else the log could be the first file of buildmax in this project.
+            crash.told(error, common_dir, (feature,))
+
+
+def _show_due(common_dir, feature):
+    """Print the block of a feature if it is time, and no timer runs that shows it."""
+    if not _due(common_dir, feature):
+        return
+    with open(_lock_path(common_dir, feature), "w") as file:
+        shown = take(file) and _mark(common_dir, feature)
+    if shown:  # In one piece, because Claude Code takes what comes together as one message.
+        os.write(sys.stdout.fileno(), WATCHED.format(shown).encode())
+
+
 def _due(common_dir, feature):
-    """Return whether it is time for a block, or None when no work goes on."""
+    """Return whether it is time for a block, or None when no work goes on in this session."""
     try:
         current = state.load(common_dir).get(feature)
     except StateError:  # Somebody may repair the file. The scripts of the stage tell about it.
         return False
+    return _is_due(current)
+
+
+def _is_due(current):
     kept = current and current.get("progress")
     if not kept or "since" not in kept:
         return None
     # A cancelled build is at its spec again, and did not say that it ends.
     if current["step"] == "spec" and kept["stage"] != "spec":
         return None
+    if _claude() and kept.get("claude") != _claude():  # Another session has taken over the work.
+        return None
     return _worked(kept) // EVERY > kept["marks"]
 
 
 def _mark(common_dir, feature):
-    """Return the block that is due, and keep that it was shown, also for the next timer."""
+    """Return the block that is due, and keep that it was shown, for whoever looks next."""
     try:
         with change(common_dir, feature) as current:
-            kept = current["progress"]
-            if "since" not in kept:  # Since a moment ago.
+            if not _is_due(current):  # Since a moment ago.
                 return ""
+            kept = current["progress"]
             kept["marks"] = _worked(kept) // EVERY
             return _block(feature, current)
     except StateError:
         return ""
+
+
+def _claude():
+    """Return the process number of this session's Claude Code, which all that it starts is told.
+
+    The ID of a session is no use here: after /clear the watch still has the old one.
+    """
+    return os.environ.get("CLAUDE_PID")
+
+
+def _watches():
+    """Return the file in which every session watch of this user holds its place.
+
+    It is not in the project, so that `work` finds the watch also when buildmax is new there, and a
+    project without buildmax stays as it is. The file stays empty, and there is only one.
+    """
+    return os.path.join(tempfile.gettempdir(), f"buildmax-watches-{os.getuid()}")
+
+
+def _take_place(file, kind, common_dir):
+    """Return whether the place of this session and project was free.
+
+    The place is one byte, far behind the end of the file. The system frees it as it does in `take`.
+    """
+    place = zlib.crc32(f"{_claude()} {common_dir}".encode())
+    try:
+        fcntl.lockf(file, kind | fcntl.LOCK_NB, 1, place)
+    except (BlockingIOError, PermissionError):  # It depends on the system which one.
+        return False
+    return True
+
+
+def _is_watched(common_dir):
+    """Return whether a watch of this session looks at this project."""
+    try:
+        with open(_watches()) as file:
+            return bool(_claude()) and not _take_place(file, fcntl.LOCK_SH, common_dir)
+    except OSError:  # No watch ever ran.
+        return False
 
 
 def _lock_path(common_dir, feature):
@@ -371,5 +481,7 @@ def take(file):
     return True
 
 
-if __name__ == "__main__":
+if __name__ == "__main__" and sys.argv[1:] == ["--watch"]:  # No feature can have this name.
+    watch(os.getcwd())
+elif __name__ == "__main__":
     _harmless(timer)(next(state.common_dirs(os.getcwd()), ""), *sys.argv[1:])

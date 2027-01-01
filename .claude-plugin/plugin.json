@@ -7,5 +7,14 @@
   },
   "homepage": "https://github.com/ndisisnd/buildmax",
   "repository": "https://github.com/ndisisnd/buildmax",
-  "license": "MIT"
+  "license": "MIT",
+  "experimental": {
+    "monitors": [
+      {
+        "name": "progress",
+        "description": "buildmax progress",
+        "command": "exec python3 -I -S \"${CLAUDE_PLUGIN_ROOT}/src/buildmax/progress.py\" --watch"
+      }
+    ]
+  }
 }
