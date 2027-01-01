@@ -4,6 +4,14 @@ All notable changes to this project will be documented here.
 
 ## 2027-01-01
 
+### [39] — Call this version 0.3.2
+
+buildmax now says that it is version 0.3.2.
+
+Spec: buildmax-v0.3.2 (.nxtup/done/buildmax-v0.3.2.md)
+
+- `.claude-plugin/plugin.json`, `pyproject.toml`, `uv.lock`, `README.md`: Changed the version from 0.3.1 to 0.3.2
+
 ### [38] — Invite a plain yes wherever approval is asked
 
 When buildmax needs your approval, it now asks for it in your own words or with the command, and the README names both ways.
