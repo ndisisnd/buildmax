@@ -1,0 +1,25 @@
+# buildmax
+
+> A Claude Code plugin that takes a web app or tool from idea to live: spec, build, ship.
+
+Each command is a skill under `skills/`, and the work is done by Python scripts in `src/buildmax/`.
+Hooks run with whatever `python3` is installed, so the code must work on Python 3.9 with no dependencies.
+
+## Docs
+
+- [README](README.md): install, commands, requirements and known limits
+- [Spec skill](skills/spec/SKILL.md): how an idea becomes a spec
+- [Build skill](skills/build/SKILL.md): how a spec becomes a preview
+
+## Reference
+
+- [Hooks](hooks/hooks.json): which scripts run automatically, and when
+- [Build logic](src/buildmax/build.py): start here to change how building works
+- [Shipping logic](src/buildmax/ship.py): what happens after a preview is accepted
+- [Reviewer agent](agents/reviewer.md): how the review is done
+
+## Optional
+
+- [Changelog](CHANGELOG.md): history of changes
+- [Security policy](SECURITY.md): how to report a vulnerability
+- [License](LICENSE.md): MIT

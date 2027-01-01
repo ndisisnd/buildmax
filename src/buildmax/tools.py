@@ -57,11 +57,6 @@ def add_tools(root):
 
 def _recommended(root):
     """Have cook add the tools for the project's language, and Biome where no formatter is."""
-    if not os.path.isfile(COOK):
-        raise NotDoneError(
-            "cook is not installed, so this project got no lint, format or test tools. "
-            "Install the cook skill in ~/.claude/skills/cook, then run setup again."
-        )
     answer = _cook(root, "setup", "--apply", "--no-install", "--off", OFF)
     if answer["status"] == "already":
         return []

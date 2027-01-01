@@ -429,18 +429,31 @@ def test_a_project_without_code_is_told_to_come_back(repo, computer):
     assert last_outcome(repo) == "passed"
 
 
-@pytest.mark.parametrize(
-    ("script", "shown"),
-    [(None, "cook is not installed"), ("raise SystemExit('Error: broken')", "Error: broken")],
-)
-def test_without_a_working_cook_the_rest_goes_on(repo, computer, script, shown):
-    path = computer.cook / "cook_stack.py"
-    path.write_text(script) if script else path.unlink()
+def test_without_cook_nothing_is_changed_and_the_user_is_told_how_to_get_it(repo, computer):
+    (computer.cook / "cook_stack.py").unlink()
+    before = files(repo.folder)
+
+    output = setup(repo.folder)
+
+    assert "Nothing was changed." in output
+    assert "https://github.com/ndisisnd/cook" in output
+    assert "/main/install.sh | bash" in output
+    assert "start buildmaxxing" not in output
+    assert files(repo.folder) == before
+
+
+def test_a_finished_setup_says_that_buildmaxxing_can_start(repo):
+    assert "You can start buildmaxxing." in setup(repo.folder)
+
+
+def test_with_a_broken_cook_the_rest_goes_on(repo, computer):
+    (computer.cook / "cook_stack.py").write_text("raise SystemExit('Error: broken')")
 
     output = setup(repo.folder)
 
     assert "Not done: " in output
-    assert shown in output
+    assert "Error: broken" in output
+    assert "start buildmaxxing" not in output
     assert (repo.folder / "CLAUDE.md").is_file()
     assert last_outcome(repo) == "failed"
 

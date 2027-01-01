@@ -27,18 +27,41 @@ Exception, which wins over the kermit skill and any other commit rule in this fi
 {END}"""
 
 
+ABOUT = """Buildmaxxing works with cook to help you cook better: linting, formatting, tests, security,
+tooling and coding standards come from cook. buildmax gives you the plumbing and machinery."""
+NEEDS_COOK = f"""buildmax setup needs one more thing: cook. Nothing was changed.
+
+{ABOUT}
+
+1. Get cook at https://github.com/ndisisnd/cook, or run this in your terminal:
+   curl -fsSL https://raw.githubusercontent.com/ndisisnd/cook/main/install.sh | bash
+2. Then type /buildmax:setup again."""
+READY = f"""
+You can start buildmaxxing.
+{ABOUT}"""
+
+
+class NoCookError(Exception):
+    """cook is not installed, so setup has not started."""
+
+
 class RefusedError(Exception):
     """Setup cannot go ahead. The message is meant for the user."""
 
 
 def set_up(folder):
-    """Set up the repo that contains `folder`. Return what was done, and the line that commits it."""
+    """Set up the repo that contains `folder`.
+
+    Return what was done, the line that commits it, and whether nothing was left undone.
+    """
     found = ask_git(folder, "rev-parse", "--show-toplevel", "--git-common-dir")
     if found.returncode:
         raise RefusedError(
             "this folder is not inside a git repository. "
             "Run `git init`, or start Claude Code in your project."
         )
+    if not os.path.isfile(tools.COOK):  # Without it, buildmax cannot test what it builds.
+        raise NoCookError
     root, common_dir = found.stdout.splitlines()
     common_dir = os.path.realpath(os.path.join(folder, common_dir))  # It may be relative.
     writes, done = _plan(root)
@@ -65,7 +88,7 @@ def set_up(folder):
     detail = "; ".join(done) or "nothing to change"
     log.add(common_dir, branch, "setup", outcome, detail, files=sorted(own))
     if not own or not_done:
-        return done, ""
+        return done, "", not not_done
     also = f" It also holds changes of your own: {', '.join(sorted(mixed))}." if mixed else ""
     new = {file.partition("/")[0] for file in own} - set(folders)
     names = sorted(
@@ -77,7 +100,7 @@ def set_up(folder):
     # Critical journeys need it, and the user would hear that only after the preview.
     here = os.path.exists(os.path.join(root, "node_modules", ".bin", "playwright"))
     browser = "npx playwright install --only-shell chromium && " if here else ""
-    return done, NEXT.format(also, browser, line, line)
+    return done, NEXT.format(also, browser, line, line), True
 
 
 def _not_in_git(root):
@@ -141,7 +164,10 @@ def _with_block(old, name):
 
 def main():
     try:
-        done, line = set_up(os.getcwd())
+        done, line, ready = set_up(os.getcwd())
+    except NoCookError:
+        print(NEEDS_COOK)
+        return
     except RefusedError as reason:
         print(f"buildmax setup stopped, and nothing was changed: {reason}")
         return
@@ -149,6 +175,8 @@ def main():
         print("buildmax setup:")
         for each in done:
             print(f"- {each}")
+        if ready:
+            print(READY)
         if line:
             print(line)
     else:

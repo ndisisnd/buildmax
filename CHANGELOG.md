@@ -4,6 +4,18 @@ All notable changes to this project will be documented here.
 
 ## 2027-01-01
 
+### [31] — Make buildmax installable from its own marketplace, and ask for cook first
+
+People can now install buildmax in Claude Code with two commands. Setup says that cook is needed, and how to get it, before it changes anything.
+
+- `.claude-plugin/marketplace.json`: Added the `ndisisnd` marketplace, which lists buildmax
+- `.claude-plugin/plugin.json`: Added author, links and the MIT license, and the need for cook to the description
+- `src/buildmax/setup_repo.py`: Changed setup, which now stops without changing anything when cook is missing, and says "You can start buildmaxxing" when it succeeds
+- `src/buildmax/tools.py`: Removed the later check for a missing cook
+- `tests/test_setup.py`: Added tests of both messages
+- `README.md`: Added the title, the steps to install cook and buildmax, how to update, a diagram and a FAQ
+- `LICENSE.md`, `SECURITY.md`, `llms.txt`: Added
+
 ### [30] — Call this version 0.3.0
 
 buildmax now says that it is version 0.3.0. It still called itself 0.1.0, although version 0.2.0 was merged and 0.3.0 is built.
