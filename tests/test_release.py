@@ -5,7 +5,7 @@ from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
-from conftest import MERGES, STAND_IN, TESTS, App, Shipped
+from conftest import LOCK, MERGES, STAND_IN, TESTS, App, Shipped
 
 from buildmax import build, decide, guard, hosts, release, ship, show, smoke, state, tags
 from buildmax.state import StateError
@@ -278,7 +278,9 @@ def test_an_interruption_after_the_deployment_does_not_deploy_again(online, monk
     assert len(online.said("deploy")) == 1
 
 
-def test_an_app_on_cloudflare_is_built_and_deployed_and_can_go_back(shipped, web):
+@pytest.fixture
+def cloudflare(shipped, web):
+    """An accepted app at Cloudflare. The stand-in answers as wrangler 4.177 did on a real account."""
     (shipped.repo.folder / "wrangler.jsonc").write_text('{"name": "shop"}')
     shipped.git("add", ".")
     shipped.git("commit", "-q", "--amend", "--no-edit")
@@ -287,21 +289,56 @@ def test_an_app_on_cloudflare_is_built_and_deployed_and_can_go_back(shipped, web
         current["review"]["commit"] = shipped.git("rev-parse", "HEAD")
     shipped.programs.program(
         "wrangler",
-        f"""case "$1" in
-deployments) [ -e "$0.live" ] || {{ echo 'does not exist [code: 10007]' >&2; exit 1; }}
-  echo '{{"id": "d", "versions": [{{"version_id": "'$(cat "$0.live")'", "percentage": 100}}]}}' ;;
+        """case "$1" in
+deployments) [ -e "$0.live" ] || { cat "$0.none" >&2; exit 1; }
+  echo '{"id": "d", "source": "wrangler", "strategy": "percentage", "versions": ['
+  echo '{"version_id": "'$(cat "$0.live")'", "percentage": 100}], "created_on": "2027"}' ;;
 deploy) cat dist/index.html > "$0.sent"; echo v2 > "$0.live"
-  echo '{{"type": "deploy", "targets": ["{web["address"]}"]}}' > "$WRANGLER_OUTPUT_FILE_PATH" ;;
+  { echo '{"type": "wrangler-session", "version": 1, "wrangler_version": "4.177.0"}'
+  echo '{"type": "deploy", "version": 1, "version_id": "v2", "targets": '$(cat "$0.at")'}'
+  } > "$WRANGLER_OUTPUT_FILE_PATH" ;;
 rollback) echo "$2" > "$0.live" ;;
 esac""",
     )
-    (shipped.programs.bin / "wrangler.live").write_text("v1")
+    (shipped.programs.bin / "wrangler.at").write_text(f'["{web["address"]}"]')
+    return shipped
+
+
+def test_an_app_on_cloudflare_is_built_and_deployed_and_can_go_back(cloudflare, web):
+    (cloudflare.programs.bin / "wrangler.live").write_text("v1")
     del web["/a.js"]
-    shown = shipped.entry()
+    shown = cloudflare.entry()
     assert "/a.js answers with the error 500" in shown
-    assert "guide" not in (shipped.programs.bin / "wrangler.sent").read_text()
+    assert "guide" not in (cloudflare.programs.bin / "wrangler.sent").read_text()
     decide.main("restore", "")
-    assert (shipped.programs.bin / "wrangler.live").read_text() == "v1\n"
+    assert (cloudflare.programs.bin / "wrangler.live").read_text() == "v1\n"
+
+
+@pytest.mark.parametrize(
+    "says",
+    [
+        "A request to the Cloudflare API (/accounts/1/workers/scripts/shop/deployments) failed.\n"
+        + "  This Worker does not exist on your account. [code: 10007]\n",
+        "The Worker shop has no deployments.\n",  # After a preview, which makes an empty Worker.
+    ],
+)
+def test_the_first_version_of_a_worker_goes_live(cloudflare, says):
+    (cloudflare.programs.bin / "wrangler.none").write_text(says)
+    assert "is shipped" in cloudflare.entry()
+
+
+@pytest.mark.parametrize(
+    ("targets", "address"),
+    [
+        ('["schedule: 0 * * * *", "shop.com/* (zone name: shop.com)"]', "https://shop.com/"),
+        ('["shop.com (custom domain)"]', "https://shop.com"),
+        ("[]", ""),
+    ],
+)
+def test_the_address_at_cloudflare_is_read_from_all_that_it_lists(cloudflare, targets, address):
+    (cloudflare.programs.bin / "wrangler.at").write_text(targets)
+    copy = show.Copy(str(cloudflare.repo.folder), "HEAD", LOCK)
+    assert hosts.Cloudflare().deploy(copy, "") == address
 
 
 def test_workers_builds_and_own_workflows_deploy_by_themselves(remote):

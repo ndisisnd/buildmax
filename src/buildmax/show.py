@@ -90,7 +90,7 @@ class Copy:
             for address in re.findall(r"""<script[^>]*\ssrc=["']([^"']+)""", text):
                 steps = address.split("/")
                 for start in range(len(steps)):
-                    if os.path.isfile(os.path.join(place, *steps[start:])):
+                    if steps[start] and os.path.isfile(os.path.join(place, *steps[start:])):
                         path = "/".join([*steps[:start], ""])
                         break
             tag = f'<script defer src="{path}{GUIDE}"></script>'
@@ -155,7 +155,7 @@ def _online(common_dir, folder, copy, said):
         said.append(f"The project is connected to both hosts, and {host.name} was chosen.")
     try:
         url = host.preview(copy, link).rstrip("/") + copy.path
-    except (hosts.HostError, OSError, ValueError, KeyError, StopIteration) as reason:
+    except (hosts.HostError, OSError, ValueError, LookupError, StopIteration) as reason:
         why = reason if isinstance(reason, hosts.HostError) else "Its answer was not understood."
         said.append(f"It could not go online at {host.name}. {why}")
         return None

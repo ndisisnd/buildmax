@@ -117,6 +117,12 @@ def test_the_app_runs_with_the_guide_in_its_page_and_nothing_of_it_in_the_projec
     assert (row["outcome"], row["detail"]) == ("passed", url)
 
 
+def test_the_guide_is_also_on_the_inner_pages_of_an_app_at_the_root(app):
+    app.build.programs.program("npm", VITE.replace("/shop/", "/"))
+    app.guide()
+    assert '<script defer src="/buildmax-guide.js"></script>' in app.page("index.html")
+
+
 def test_a_preview_that_is_open_stays_and_one_that_died_opens_again_at_its_address(app):
     app.guide()
     first = app.shown()
@@ -227,10 +233,14 @@ def test_when_vercel_cannot_the_reason_is_said_and_the_preview_opens_here(app, a
 
 def test_a_project_on_cloudflare_gets_an_isolated_preview(app):
     app.commit(wrangler__jsonc='{"name": "shop", "previews": {}}')
-    line = '{"type": "preview", "deployment_urls": ["https://1-shop.me.workers.dev"]}'
+    lines = (
+        '{"type": "wrangler-session", "version": 1, "wrangler_version": "4.177.0"}\n'
+        '{"type": "preview", "version": 1, "preview_urls": ["https://feature-shop.me.workers.dev"],'
+        ' "deployment_urls": ["https://1-shop.me.workers.dev"]}'
+    )
     app.build.programs.program(
         "wrangler",
-        f"""cat dist/index.html > "$0.sent"; echo '{line}' > "$WRANGLER_OUTPUT_FILE_PATH\"""",
+        f"""cat dist/index.html > "$0.sent"; echo '{lines}' > "$WRANGLER_OUTPUT_FILE_PATH\"""",
     )
     review.report(*app.where, app.repo.git("rev-parse", "HEAD"), "none")
     shown = app.guide()
@@ -238,6 +248,14 @@ def test_a_project_on_cloudflare_gets_an_isolated_preview(app):
     assert "Anyone with the link" in shown
     assert app.build.programs.calls("wrangler") == ["preview --name feature"]
     assert "buildmax-guide.js" in (app.build.programs.bin / "wrangler.sent").read_text()
+
+
+def test_a_preview_on_cloudflare_without_an_address_opens_here(app):
+    app.commit(wrangler__jsonc='{"name": "shop", "previews": {}}')
+    line = '{"type": "preview", "version": 1, "deployment_urls": []}'  # With preview_urls off.
+    app.build.programs.program("wrangler", f"echo '{line}' > \"$WRANGLER_OUTPUT_FILE_PATH\"")
+    review.report(*app.where, app.repo.git("rev-parse", "HEAD"), "none")
+    assert "http://localhost:" in app.guide()
 
 
 # Tools

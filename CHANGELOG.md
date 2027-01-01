@@ -4,6 +4,17 @@ All notable changes to this project will be documented here.
 
 ## 2027-01-01
 
+### [21] — Prove Cloudflare on a real account
+
+A small app went from setup to live on a real Cloudflare account, with its preview online, a broken version caught and taken back, and a new version after that. The trial showed that the testing guide was missing on the inner pages of an app, which is repaired.
+
+Spec: buildmax-v0.1.0 (.nxtup/done/buildmax-v0.1.0.md)
+
+- `src/buildmax/show.py`: Fixed the guide on inner pages, and a preview without an address, which now opens on the user's computer
+- `src/buildmax/hosts.py`: Fixed the address of a live app at Cloudflare that also has timers or routes, or has no address
+- `tests/test_preview.py`, `test_release.py`: Added tests of these, and changed the stand-ins to answer as the real tool does
+- `README.md`: Changed what is proven on Cloudflare, and what stays online there
+
 ### [20] — Let Claude open the spec step by itself
 
 When a small change turns out to be large, Claude can now open the spec step without a permission question. This takes away one interruption and approves nothing: only the user can approve a spec.

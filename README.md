@@ -41,6 +41,7 @@ You can also just ask in plain words, such as "fix the total of an empty cart".
 ## Good to know
 
 - Without Vercel or Cloudflare, the preview opens on your own computer. Vercel makes the first upload of a new project its live version, so the first preview opens on your computer too.
+- On Cloudflare, the first preview of a new project makes an empty Worker, and nothing is live until you accept. Old previews stay online there until you delete them.
 - A small change that touches the heart of the app moves to the full route, with a spec. Its work is kept.
 - When buildmax itself has a fault, it says so in one sentence and logs it. Running the same command again is safe.
 - buildmax never changes a live database. It gives you the commands for the backup and the change.
@@ -48,6 +49,7 @@ You can also just ask in plain words, such as "fix the total of an empty cart".
 
 ## Not proven yet
 
-- GitHub, Vercel, Cloudflare and OSV-Scanner were only tried with stand-ins, not with a real account.
+- GitHub, Vercel and OSV-Scanner were only tried with stand-ins, not with a real account.
+- Cloudflare was tried on a real account with one small app of static files. Its own builds from GitHub, a domain of your own, and a Worker with code or data were not.
 - Large features had no real use yet, tickets that are built at the same time were tried once, and yarn and bun never.
 - Mobile apps come in a later version.

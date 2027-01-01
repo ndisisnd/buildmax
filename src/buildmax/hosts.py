@@ -18,6 +18,7 @@ LOGIN = re.compile(
 )
 # A workflow of the project that deploys by itself.
 WORKFLOW = re.compile(r"vercel\b[^\n]*--prod|wrangler(@\S+)? deploy|wrangler-action")
+ADDRESS = re.compile(r"https?://\S+|[\w-]+(\.[\w-]+)+[^\s*]*")
 TIMEOUT = 300  # Seconds, for each command.
 
 
@@ -160,9 +161,11 @@ class Cloudflare:
             return False  # Then the worst is that the same app goes live twice.
 
     def deploy(self, copy, link):
-        """Build and upload the copy, and return its address."""
-        address = self._upload(copy, "deploy")["targets"][0].split()[0]
-        return address if address.startswith("http") else f"https://{address}"
+        """Build and upload the copy, and return its address, or nothing when it has none."""
+        # The list also holds timers and queues, and routes such as `shop.com/* (zone name: shop.com)`.
+        targets = self._upload(copy, "deploy")["targets"]
+        found = next(filter(None, map(ADDRESS.match, targets)), [""])[0]
+        return found if not found or found.startswith("http") else f"https://{found}"
 
     def finish(self, link, version):
         """Do nothing, because each new version is live at once, also after a rollback."""
