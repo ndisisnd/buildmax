@@ -4,6 +4,12 @@ All notable changes to this project will be documented here.
 
 ## 2027-01-01
 
+### [36] — Plan a change before building it
+
+Every change to how buildmax works is now planned with /nxtup before any file is edited.
+
+- `CLAUDE.md`: Added the "Planning" section
+
 ### [35] — Call this version 0.3.1
 
 buildmax now says that it is version 0.3.1.
