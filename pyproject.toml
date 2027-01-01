@@ -1,0 +1,44 @@
+[project]
+name = "buildmax"
+version = "0.1.0"
+description = "A light harness that takes web apps and tools from idea to live: spec, build, ship."
+requires-python = ">=3.9"  # The guard hook runs on whatever python3 is there; macOS ships 3.9.
+dependencies = []
+
+[dependency-groups]
+dev = ["pytest", "pytest-xdist", "ruff"]
+
+[build-system]
+requires = ["uv_build<0.12"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-n auto --dist worksteal"
+markers = [
+    "real_pytest: starts pytest for the tests of the project that is built",
+    "all_checks: runs what test_release.py leaves out",
+]
+
+[tool.ruff]
+line-length = 100
+
+# The rules of cook's Python stack, without the ones that do not fit a small tool like this:
+# - ANN: no type checker reads the annotations.
+# - ASYNC, FAST, G, LOG, NPY, PD, TID251: they are about libraries that buildmax does not use.
+# - PTH: paths are plain text here, and the hooks start faster without pathlib.
+# - T20: print is how buildmax talks to the user.
+[tool.ruff.lint]
+extend-select = [
+  "B", "BLE", "C4", "DTZ", "FURB", "I", "N", "PERF", "PGH", "PIE", "PL", "PT", "RET", "RUF",
+  "S", "SIM", "TRY", "UP",
+]
+ignore = [
+  "PLR2004",  # magic-value comparison: noisy
+  "TRY003",   # long exception messages: clear errors win
+  "S603",     # it flags every program that is started, also with a fixed command
+  "S607",     # programs are found by name, because their folder differs per computer
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106"]  # assert is the API; fake secrets are fine
