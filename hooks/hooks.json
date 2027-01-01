@@ -14,7 +14,7 @@
     ],
     "PermissionRequest": [
       {
-        "matcher": "Read|Write|Edit|NotebookEdit|Bash",
+        "matcher": "Read|Write|Edit|NotebookEdit|Bash|Skill",
         "hooks": [
           {
             "type": "command",

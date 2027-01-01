@@ -4,6 +4,15 @@ All notable changes to this project will be documented here.
 
 ## 2027-01-01
 
+### [20] — Let Claude open the spec step by itself
+
+When a small change turns out to be large, Claude can now open the spec step without a permission question. This takes away one interruption and approves nothing: only the user can approve a spec.
+
+Spec: buildmax-v0.1.0 (.nxtup/in progress/buildmax-v0.1.0.md)
+
+- `src/buildmax/allow.py`, `hooks/hooks.json`: Changed to allow the spec skill for the main thread, and no other skill
+- `tests/test_claude_code.py`: Added a test of this
+
 ### [19] — Take a new web app from setup to live
 
 A new web app now goes from setup to live with only buildmax's own steps, tried from start to end with a real model on a stand-in for the host. The trial showed what was in the way, and that is repaired: tools now install next to TypeScript 5, 6 and 7, setup ends with one line that keeps only its own files in git, and an approval commits the spec by itself. A fault in buildmax is told in one plain sentence. This is phase 15, the last one, of the buildmax v0.1.0 plan.

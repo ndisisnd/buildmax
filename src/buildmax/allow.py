@@ -2,6 +2,7 @@
 
 - reading the bundled kermit skill, which lies outside the user's project;
 - buildmax's own scripts for a build, but not the ones that only the user starts;
+- opening the spec step, which approves nothing;
 - for a helper: to read and edit in the folder of a ticket that is being built.
 
 Claude Code runs this PermissionRequest hook (see hooks/hooks.json) only when it is about to ask.
@@ -31,6 +32,8 @@ SCRIPT = re.compile(
 def is_allowed(call):
     tool, given = call["tool_name"], call["tool_input"]
     agent = call.get("agent_type") if call.get("agent_id") else None
+    if tool == "Skill":
+        return given["skill"] == "buildmax:spec" and not agent
     if tool == "Bash":
         found = SCRIPT.fullmatch(given["command"])
         return bool(found) and agent == RUNS[found[1]]

@@ -229,3 +229,9 @@ def test_only_buildmax_scripts_run_without_a_question(tmp_path, command, main, h
     call = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(tmp_path)}
     assert allow.is_allowed(call) is main
     assert allow.is_allowed({**call, "agent_id": "a1", "agent_type": HELPER}) is helper
+
+
+def test_claude_opens_the_spec_step_itself_and_no_other_skill(tmp_path):
+    assert allowed("Skill", {"skill": "buildmax:spec", "args": "open a"}, tmp_path)
+    assert not allowed("Skill", {"skill": "buildmax:approve"}, tmp_path)
+    assert not allowed("Skill", {"skill": "buildmax:spec"}, tmp_path, agent=HELPER)
