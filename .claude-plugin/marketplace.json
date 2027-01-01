@@ -1,0 +1,14 @@
+{
+  "name": "ndisisnd",
+  "description": "Plugins by Andy Chan",
+  "owner": {
+    "name": "Andy Chan"
+  },
+  "plugins": [
+    {
+      "name": "buildmax",
+      "source": "./",
+      "description": "Takes web apps and tools from idea to live in three steps: spec, build, ship. Needs the cook skill, installed separately: github.com/ndisisnd/cook"
+    }
+  ]
+}
