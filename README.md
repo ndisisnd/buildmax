@@ -53,8 +53,6 @@ Then, in Claude Code:
 
 Then type `/buildmax:setup` once in each project, and type the line that it ends with. It commits only what setup added or changed, and leaves your other work alone. If the commands are there when you type `/buildmax:`, the install worked.
 
-If the repo is private, you need access to it, and git on your computer must be able to sign in to GitHub without asking. `gh auth login` followed by `gh auth setup-git` does that.
-
 To try a local copy without installing it:
 
 ```

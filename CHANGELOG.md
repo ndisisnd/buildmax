@@ -4,6 +4,12 @@ All notable changes to this project will be documented here.
 
 ## 2027-01-01
 
+### [32] — Remove the sign-in note for a private repo
+
+The README no longer tells people to sign in to GitHub to install buildmax, because the repo is now public.
+
+- `README.md`: Removed the paragraph about installing from a private repo
+
 ### [31] — Make buildmax installable from its own marketplace, and ask for cook first
 
 People can now install buildmax in Claude Code with two commands. Setup says that cook is needed, and how to get it, before it changes anything.
