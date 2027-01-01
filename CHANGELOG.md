@@ -4,6 +4,19 @@ All notable changes to this project will be documented here.
 
 ## 2027-01-01
 
+### [25] — Prove that a timer can report progress while buildmax works
+
+Long stages will show a short progress block every 5 minutes. This needs a timer that can speak up while nothing else happens, and Claude Code's Monitor tool turns out to do that. This is phase 1 of the plan, and changes no code yet.
+
+Spec: buildmax-v0.3.0 (.nxtup/in progress/buildmax-v0.3.0.md)
+
+- Tried in real sessions, with a tick each 10 or 20 seconds: each tick woke the idle main thread, about a second after it was printed, also while a background command ran
+- Lines that are printed together arrive as one message, and the model copied them exactly
+- At its time limit the timer is stopped, and the main thread is told
+- The permission hook gets the tool name `Monitor`, with `command`, `description` and `timeout_ms`. Without its yes the timer needs the user's approval, and with it the timer starts at once
+- The output of a background command could be read without a question
+- Chosen: Monitor, so its replacement is not needed
+
 ### [24] — Keep the start files on the helper's command line, and measure real builds
 
 Trial builds showed that the main agent could put the file names on a new line, which stopped the helper before it began. The instruction now rules that out, and it did not happen again. In a very small app, start files make no clear difference to speed: the gain is for larger projects, as in the benchmark. This is phase 4, the last of the plan.
