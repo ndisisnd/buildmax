@@ -8,4 +8,4 @@ allowed-tools: Bash(python3 -I -S "${CLAUDE_PLUGIN_ROOT}/src/buildmax/decide.py"
 
 !`python3 -I -S "${CLAUDE_PLUGIN_ROOT}/src/buildmax/decide.py" cancel "$ARGUMENTS"`
 
-The text above is the result, which has already happened. Stop the helpers that still work on what was cancelled. Show the user the text as it is, without a line that starts with `Next:`. Do what that line says. Without one, stop.
+The text above is the result, which has already happened. Stop the helpers that still work on what was cancelled. Show the user the text as it is, up to `Next:`. Do what it says from there on. Without `Next:`, stop, and start no timer again.

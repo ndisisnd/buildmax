@@ -8,4 +8,4 @@ allowed-tools: Bash(python3 -I -S "${CLAUDE_PLUGIN_ROOT}/src/buildmax/decide.py"
 
 !`python3 -I -S "${CLAUDE_PLUGIN_ROOT}/src/buildmax/decide.py" retry "$ARGUMENTS"`
 
-Do what the line above that starts with `Next:` says, and add the user's hint to the prompt of that ticket's helper. Without such a line, show the text to the user, and stop.
+Do what the text above says from `Next:` on, and add the user's hint to the prompt of that ticket's helper. Without `Next:`, show the text to the user, and stop.

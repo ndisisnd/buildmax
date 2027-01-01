@@ -3,7 +3,7 @@ user says about it. Only the hook in accept.py records that the user accepts."""
 
 import re
 
-from buildmax import branches, build, criteria, log, scans, ship, show, spec, state
+from buildmax import branches, build, criteria, log, progress, scans, ship, show, spec, state
 from buildmax.state import StateError, change
 
 STEPS = """The acceptance tests passed. Now write the guide with which the user tests the preview: few steps, in the order in which a person walks through the feature. Together they cover: {names}. One step can cover several.
@@ -23,7 +23,7 @@ tested: CSV-1.4
 why: It needs 10,000 payments, which nobody enters by hand.
 EOF
 
-This checks the steps and opens the preview, which can take some minutes: run it with a timeout of 10 minutes."""
+This checks the steps and opens the preview, which can take some minutes: run it in the background, without a timeout, end your turn, and read its output when it has ended."""
 OPENED = """
 The preview of {feature} is open: {url}
 {where}
@@ -51,8 +51,12 @@ def after_review(common_dir, feature, lines, guide=None):
     ):
         return ship.go_on(common_dir, feature, folder)
     if same and not guide and show.is_open(old):
-        return f"The preview of {feature} is open, and waits for the user's results: {old['url']}"
+        said = f"The preview of {feature} is open, and waits for the user's results: {old['url']}"
+        known = "finished" in current.get("progress", ())  # Then the user saw the block.
+        return build.under("" if known else progress.finish(common_dir, feature), [said])
     build.refuse_uncommitted(folder)
+    small = "small" in current  # It has no acceptance tests.
+    progress.work(common_dir, feature, "preview", None if small else "the acceptance tests run")
     problems = criteria.check(common_dir, feature, folder, current)
     if problems:
         return _repair(common_dir, feature, problems)
@@ -68,12 +72,14 @@ def after_review(common_dir, feature, lines, guide=None):
         return _ask(feature, folder, covers, current)
     preview = {"commit": commit, "covers": covers, "steps": steps, "tested": tested}
     preview.update(number=old.get("number", 0) + 1, outcome=None, reached=commit, affected=[])
+    progress.work(common_dir, feature, "preview", "the preview opens")
     try:
         url, where = show.show(common_dir, feature, folder, preview)
     except show.BrokenError as reason:
         show.close(common_dir, feature)
         return _repair(common_dir, feature, [("Critical", str(reason), ["preview"])])
-    return "\n".join([*lines, OPENED.format(feature=feature, url=url, where=where)])
+    opened = OPENED.format(feature=feature, url=url, where=where)
+    return build.under(progress.finish(common_dir, feature), [*lines, opened])
 
 
 def _repair(common_dir, feature, problems):
@@ -176,6 +182,8 @@ def take_results(common_dir, feature, commit, marks):
             raise StateError(f"There is no preview of {feature} to accept.")
         if preview["outcome"]:
             raise StateError(f"The results of this preview are in already: {preview['outcome']}.")
+        if not preview["url"]:  # The command that opens it works in the background.
+            raise StateError(f"The new preview of {feature} is not open yet. Wait until it is.")
         if commit and not preview["commit"].startswith(commit):
             raise StateError(
                 f"These results are of an older preview, so nothing was recorded. The newest one is "
@@ -197,11 +205,11 @@ def take_results(common_dir, feature, commit, marks):
         outcome, commit = preview["outcome"], preview["commit"]
     if outcome:
         show.close(common_dir, feature)
+    then = f"Next: {build.begin(common_dir, feature)}" if outcome else ""
     shown = {
-        "accepted": f"The user accepted {feature}, which is the go-ahead to ship it. Tell the user in "
-        f"one sentence that the last checks run now, and that it goes live when they pass. Then {build.go_on(feature)}",
-        "failed": f"Failed steps that go back to the build: {len(failed)}. Tell the user in one "
-        f"sentence. Then {build.go_on(feature)}",
+        "accepted": f"The user accepted {feature}, which is the go-ahead to ship it. It goes live when "
+        f"the last checks pass. {then}",
+        "failed": f"Failed steps that go back to the build: {len(failed)}. {then}",
         None: f"The results are recorded, and nothing is accepted yet. Not checked: step "
         f"{', '.join(missing)}. The preview stays open: {preview['url']}",
     }[outcome]

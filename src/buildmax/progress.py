@@ -30,10 +30,17 @@ EVERY = 300  # Seconds of work between two blocks.
 PAUSE = 5  # Seconds until the timer looks again.
 WIDTH = 20
 SHOW = "Show the user this block first, exactly as it is, in a code block:\n\n{}\n"
+# At the start of a build or a ship. What Claude shows before it starts agents is often left out, and
+# the last message of a turn is not.
+SHOW_LAST = (
+    "First do all that comes below. When the agents or the background command are started, end your "
+    "turn with this block as your whole message, exactly as it is, in a code block. Do not show it "
+    "before that, and add nothing:\n\n{}\n"
+)
 TIMER = (
     "Start this command with the Monitor tool, as it is, with a timeout_ms of 1800000. Show the user "
     "each block that it prints, exactly as it is, in a code block. Start it again only when it was "
-    "stopped at its time limit, and not when it ended by itself:\n   {} {}"
+    "stopped at its time limit. When it ends by itself, do nothing, and do not tell the user:\n   {} {}"
 )
 COMMAND = f'python3 -I -S "{os.path.abspath(__file__)}"'
 # For each step: what is done before it, who is at it while no script runs, and what comes next. The
@@ -81,9 +88,10 @@ def work(common_dir, feature, step=None, now=None):
         kept.pop("waits", None)
         kept.update(step=step, now=now, process=os.getpid())
         kept.setdefault("since", time.time())
-        shown = [SHOW.format(_block(feature, current))] if kept is not before else []
+        show = SHOW if kept["stage"] == "spec" else SHOW_LAST  # A spec is written in the same turn.
+        shown = [show.format(_block(feature, current))] if kept is not before else []
     with open(_lock_path(common_dir, feature), "w") as file:
-        if _take(file):
+        if take(file):
             shown.append(TIMER.format(COMMAND, feature))
     return "\n".join(shown)
 
@@ -156,6 +164,10 @@ def _block(feature, current):
         lines["Now"] = f"buildmax waits for {kept['waits']}"
     else:
         lines["Now"] = _now(current, kept)
+        if kept["stage"] == "ship" and not lines["Now"]:  # Then this step is still to come.
+            names = [*STEPS["ship"]]
+            before = names.index(kept.get("step") or names[0]) - 1
+            lines["Next"] = STEPS["ship"][names[before]][2] if before >= 0 else "the last checks"
         asked = kept["stage"] != "spec" and _undecided(current)
         if asked:
             lines["Next"] = f"your decision about {_list(asked)}"
@@ -301,7 +313,7 @@ def timer(common_dir, feature):
     while _due(common_dir, feature) is not None:
         with open(_lock_path(common_dir, feature), "w") as file:
             # More than once, because `work` holds the lock for a moment to see if a timer runs.
-            if not any(_take(file) or time.sleep(0.05) for _ in range(5)):
+            if not any(take(file) or time.sleep(0.05) for _ in range(5)):
                 return
             while (due := _due(common_dir, feature)) is not None:
                 shown = due and _mark(common_dir, feature)
@@ -340,7 +352,7 @@ def _lock_path(common_dir, feature):
     return os.path.join(common_dir, "buildmax", f"timer-{feature}.lock")
 
 
-def _take(file):
+def take(file):
     """Return whether the lock was free. The system drops it when the process ends, also if killed."""
     try:
         fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)

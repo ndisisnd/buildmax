@@ -5,15 +5,18 @@ ticket stands for the whole feature, and its branch is the feature's own. With t
 of the feature `csv-export` is built on the branch `csv-export-T1`.
 """
 
+import fcntl
 import os
 import re
+import signal
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, suppress
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from buildmax import crash, log, spec, state
+from buildmax import crash, log, progress, spec, state
 from buildmax.branches import (
     ask_git,
     changed_code,
@@ -31,8 +34,15 @@ SCRIPT, HELPER, REVIEW = (
     f'python3 -I -S "{os.path.join(HERE, name)}"' for name in ("build.py", "helper.py", "review.py")
 )
 GO_ON = (
-    "run `{} start {}` with a timeout of 10 minutes, and do what it prints. Run it again each time an "
-    "agent has ended, until it tells you to stop."
+    "run `{} start {}` alone, without `cd`, with the Bash tool and its `run_in_background`, and without "
+    "a timeout, because it can take many minutes. Then end your turn. When you are told that it ended, "
+    "read its output file with Read, and do what it says. Run it again in this way each time an agent "
+    "has ended, until it tells you to stop. Every other command of build.py that it prints runs in the "
+    "background too."
+)
+BUSY = (
+    "buildmax works on {} already, in another command. When you started that one, end your turn, and do "
+    "what it says when it has ended. Otherwise, such as after a restart, {}"
 )
 START_FILES = (
     "To a helper's command, add the paths of up to 8 files that matter most for its part, each in "
@@ -78,6 +88,58 @@ def start_build(common_dir, feature, split, files=()):
 def go_on(feature):
     """Return what the main thread does next. No skill, because loading one can ask the user."""
     return GO_ON.format(SCRIPT, feature)
+
+
+def begin(common_dir, feature):
+    """Return the same when work begins or goes on, after the block and the timer.
+
+    They come here, because the output of a command in the background is read only at its end.
+    """
+    from buildmax import show  # noqa: PLC0415 - only this needs it here.
+
+    current = state.load(common_dir)[feature]
+    preview = current.get("preview") or {"outcome": ""}
+    if preview["outcome"] is None and not to_build(current) and show.is_open(preview):
+        return go_on(feature)  # It still waits for the user, so nothing begins.
+    shown = progress.work(common_dir, feature)
+    return f"{shown}\nThen {go_on(feature)}" if shown else go_on(feature)
+
+
+@contextmanager
+def alone(common_dir, feature, *, wait=True):
+    """Keep other calls of this script for the feature out, and yield whether this one may work.
+
+    The system drops the lock when the process ends. Nothing else takes it: not the scripts of the
+    agents, which build.py waits for, and not what the user types, which is never to wait for minutes.
+    """
+    with open(_call_path(common_dir, feature), "a+") as file:
+        if not progress.take(file):
+            if not wait:
+                yield False
+                return
+            fcntl.flock(file, fcntl.LOCK_EX)
+        file.truncate(0)
+        file.write(str(os.getpid()))
+        file.flush()
+        # So that what was begun is cleaned up when the user cancels.
+        before = signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
+        try:
+            yield True
+        finally:
+            signal.signal(signal.SIGTERM, before)
+
+
+def stop_call(common_dir, feature):
+    """Stop the call that works on the feature now, if there is one. Does not wait for its end."""
+    with open(_call_path(common_dir, feature), "a+") as file:
+        if not progress.take(file):
+            file.seek(0)
+            with suppress(ValueError, OSError):  # It ended by itself.
+                os.kill(int(file.read()), signal.SIGTERM)
+
+
+def _call_path(common_dir, feature):
+    return os.path.join(common_dir, "buildmax", f"build-{feature}.lock")
 
 
 def to_do(current):
@@ -271,7 +333,8 @@ def next_steps(common_dir, feature, guide=None):
     left = to_build(current)
     with ThreadPoolExecutor() as pool:  # Most of the time goes into installing packages.
         lines = list(pool.map(show_next, waiting))
-    lines += [START_FILES] if any(HELPER in line for line in lines) else []
+    at_work = any(HELPER in line for line in lines)
+    lines += [START_FILES] if at_work else []
     built = [name for name in current["approved"] if "." in name and name not in left]
     lines += [f"Built: {', '.join(built)}"] if built else []
     changes = [f"- {id}: {text}" for id in tickets for text in tickets[id].get("changes", [])]
@@ -283,9 +346,21 @@ def next_steps(common_dir, feature, guide=None):
             "These changed after the split, and are in no open ticket. To build them, the user types "
             "`/buildmax:cancel`, then `/buildmax:build`. Finished work is not built again."
         )
+    if at_work:
+        return under(progress.work(common_dir, feature), lines)
     if missing or waiting:
-        return "\n".join(lines)
+        stopped = [id for id in waiting if tickets[id].get("stopped")]
+        return under(_ask_about(common_dir, feature, stopped or waiting or missing), lines)
     return _review(common_dir, feature, current, lines, guide)
+
+
+def under(block, lines):
+    """Return these lines under what shows the progress, which is empty when there is nothing new."""
+    return "\n".join([*([block] if block else []), *lines])
+
+
+def _ask_about(common_dir, feature, names):
+    return progress.wait(common_dir, feature, f"your decision about {', '.join(names)}")
 
 
 def _review(common_dir, feature, current, lines, guide):
@@ -295,7 +370,8 @@ def _review(common_dir, feature, current, lines, guide):
 
         larger = small.leave(common_dir, feature, current)
         if larger:
-            return larger
+            reason = "a spec, because this is no small change"
+            return under(progress.wait(common_dir, feature, reason), [larger])
     review = current.get("review", {"rounds": 0, "findings": {}})
     findings, last = review["findings"], review["rounds"] >= ROUNDS
     still_open = [id for id in to_build(current) if id in findings]
@@ -305,9 +381,8 @@ def _review(common_dir, feature, current, lines, guide):
         return next_steps(common_dir, feature)
     if still_open:
         shown = [f"- {id} | {findings[id]['text']}" for id in still_open]
-        return "\n".join(
-            ["The review is over, and the user decides about each finding that is open:", *shown]
-        ) + (
+        shown.insert(0, "The review is over, and the user decides about each finding that is open:")
+        return under(_ask_about(common_dir, feature, still_open), shown) + (
             f"\n`/buildmax:retry {still_open[0]}` has it repaired, and `/buildmax:cancel "
             f"{still_open[-1]} <reason>` accepts it as it is."
         )
@@ -315,7 +390,7 @@ def _review(common_dir, feature, current, lines, guide):
     if "commit" in review:
         newer = changed_code(common_dir, current, review["commit"], ref(feature))
     if newer and not last and "small" not in current:
-        return "\n".join(lines) + (
+        return under(progress.work(common_dir, feature), lines) + (
             f"\nAll is built. Round {review['rounds'] + 1} of the review: start the agent "
             "`buildmax:reviewer` with this prompt:\n   Run this first, and do what it prints: "
             f"{REVIEW} brief {feature}\nWhen it ends and nothing was recorded, start it once more. "
@@ -460,6 +535,27 @@ def main(action, name=""):
     common_dir, branch = spec.place(os.getcwd())
     said = re.search(r"\b(with|no) tickets\b", name)
     feature = state.find(common_dir, branch, name.replace(said[0] if said else "", "").strip())
+    # Only `check` runs while the user waits, and in a skill it may take 2 minutes at most.
+    with alone(common_dir, feature, wait=action != "check") as free:
+        if not free:
+            print(BUSY.format(feature, go_on(feature)))
+            return
+        step = state.load(common_dir).get(feature, {}).get("step")  # As the call before left it.
+        if step is None or (step == "spec" and action not in ("check", "split")):
+            raise StateError(
+                f"{feature} is not being built now: it was shipped or cancelled, or never began. Stop. "
+                "The user can type `/buildmax:build` to build it."
+            )
+        try:
+            _run(action, common_dir, feature, said)
+        except Exception:
+            if action == "start":  # The other actions tell the main thread what to repair.
+                block = progress.wait(common_dir, feature, "your help with what is said below")
+                print(block, end="")
+            raise
+
+
+def _run(action, common_dir, feature, said):
     if action == "split":
         blocks = read_blocks(sys.stdin.read(), ("criteria", "after", "files"))
         files = [file for block in blocks for file in block["files"]]
@@ -490,11 +586,10 @@ def main(action, name=""):
         and current["step"] == "build"
         and any(ticket.get("branch") != feature for ticket in tickets.values())
     ):
-        print(f"The tickets of {feature}:\n\n{show(tickets)}\n\nNext: {SCRIPT} start {feature}")
-    elif action == "check" and (
-        current["step"] == "ship" or (current.get("preview") or {}).get("outcome") == "accepted"
-    ):  # Shipping can take longer than Claude Code gives to this command.
-        print(f"The user accepted {feature}. To ship it, {GO_ON.format(SCRIPT, feature)}")
+        print(f"The tickets of {feature}:\n\n{show(tickets)}\n\nNext: {begin(common_dir, feature)}")
+    elif action == "check" and (current["step"] == "ship" or not to_build(current)):
+        # The acceptance tests, the preview and shipping can take longer than this command may.
+        print(f"Next: {begin(common_dir, feature)}")
     else:
         print(next_steps(common_dir, feature, sys.stdin.read() if action == "steps" else None))
 

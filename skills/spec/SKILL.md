@@ -9,6 +9,8 @@ The user asks for: $ARGUMENTS
 
 Write or change one spec, which an agent can build from without asking. Do not build anything.
 
+The script prints a progress block at the start and at the end. Show each one as it is, in a code block, and add no sentence that says the same. Start the timer when it asks for that.
+
 SCRIPT below stands for `python3 -I -S "${CLAUDE_PLUGIN_ROOT}/src/buildmax/spec.py"`.
 
 ## 1. Write

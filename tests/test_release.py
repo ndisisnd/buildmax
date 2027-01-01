@@ -1,5 +1,6 @@
 """What comes after the pull request: the merge, the live app or the tag, the smoke tests, the end."""
 
+import re
 import threading
 from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -218,7 +219,10 @@ def test_what_git_deployed_before_the_merge_is_expected_to_do_so_again(online):
 
 def test_the_command_of_the_user_only_names_the_long_step(online, capsys):
     build.main("check")
-    assert "start feature` with a timeout of 10 minutes" in capsys.readouterr().out
+    assert re.search(
+        "Ship: feature, 0 min(.|\n)*progress.py(.|\n)*start feature` .*`run_in_background`",
+        capsys.readouterr().out,
+    )
     assert online.said("deploy", "list") == []
 
 

@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from conftest import GUIDE, SERVES, SMALL, TESTS, VITE, App
 
-from buildmax import accept, build, decide, helper, log, preview, review, show, state
+from buildmax import accept, build, decide, helper, log, preview, progress, review, show, state
 from buildmax.state import StateError
 
 SPEC = SMALL.replace("| Minor |", "| Major |").replace(
@@ -404,3 +404,34 @@ def test_the_hook_answers_in_plain_text(app):
     assert done.stdout.startswith("buildmax: ")
     assert app.shown()["outcome"] == "accepted"
     assert log.rows(*app.where)[-1]["action"] == "accept preview"
+
+
+# The progress
+
+
+def test_an_open_preview_ends_the_build_once_and_what_the_user_says_begins_again(app, capsys):
+    assert "  80%" not in app.next()  # It asks for the guide, and goes on.
+    shown = app.guide()
+    assert shown.index("  100%\nBuild: feature, 0 min") < shown.index(app.shown()["url"])
+    assert "min\n" not in app.next()
+    build.main("check")  # Nothing begins as long as the user tries it.
+    assert "progress.py" not in capsys.readouterr().out
+    shown = app.paste("failed")
+    assert shown.index("Build: feature, 0 min") < shown.index("progress.py")
+    assert shown.index("progress.py") < shown.index("start feature")
+
+
+def test_a_preview_that_is_not_open_yet_cannot_be_accepted(app):
+    app.guide()
+    with state.change(*app.where) as current:
+        current["preview"]["url"] = ""  # As while the next one is made.
+    answer = accept.answer("/buildmax:accept all passed", str(app.repo.folder))
+    assert "not open yet" in answer
+    assert app.shown()["outcome"] is None
+
+
+def test_the_preview_and_its_results_work_without_progress(app, monkeypatch):
+    monkeypatch.setattr(progress, "change", lambda *_: 1 / 0)
+    assert "is open: http" in app.guide()
+    assert "accepted feature" in app.paste("passed")
+    assert app.shown()["outcome"] == "accepted"

@@ -295,6 +295,13 @@ def test_the_timer_starts_without_a_question_for_the_main_thread_only(tmp_path):
     assert not allow.is_allowed({**call, "tool_name": "Bash"})
 
 
+def test_a_command_in_the_background_follows_the_same_rules(tmp_path):
+    given = {"command": f'{SCRIPTS}/build.py" start csv-export', "run_in_background": True}
+    assert allowed("Bash", given, tmp_path)
+    for command in (f"{given['command']}; rm x", f'{SCRIPTS}/decide.py" cancel', TIMER):
+        assert not allowed("Bash", {**given, "command": command}, tmp_path)
+
+
 @pytest.mark.parametrize(
     "given",
     [

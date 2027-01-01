@@ -4,6 +4,20 @@ All notable changes to this project will be documented here.
 
 ## 2027-01-01
 
+### [28] — Show how far a spec and a build are, at the start, every 5 minutes and at the end
+
+You now see a short progress block when a spec or a build begins, every 5 minutes while it works, and when it is finished or needs you. Long steps run in the background, so that the updates can come through. This is phase 4 of the plan, and shipping follows.
+
+Spec: buildmax-v0.3.0 (.nxtup/in progress/buildmax-v0.3.0.md)
+
+- `src/buildmax/build.py`: Added the blocks, and a lock so that two calls for one feature never work at the same time: the second waits, and goes on from the new state
+- `src/buildmax/spec.py`, `preview.py`: Added the start, wait and end blocks
+- `src/buildmax/decide.py`: Changed `/buildmax:cancel`, which now also stops a call that still runs
+- `src/buildmax/progress.py`: Changed what the main thread is told. In a build it ends its turn with the start block
+- `skills/`: Changed build, small, spec, retry and cancel: long commands run in the background without a timeout, and blocks are shown as printed
+- `tests/`: Added tests of these
+- Tried in real sessions: in a last round of 8 builds, 7 showed the start block. Whether it is shown depends on the model
+
 ### [27] — Time the progress block, every 5 minutes of work
 
 A timer can now print the progress block every 5 minutes while buildmax works, and it stops when buildmax waits for the user. It starts without a permission question, and every other command of that kind is still left to the user. Nothing starts it yet. This is phase 3 of the plan.

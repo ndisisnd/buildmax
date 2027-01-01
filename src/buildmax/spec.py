@@ -271,21 +271,45 @@ def _plain(text):
     return " ".join(text.split())
 
 
+def _open(folder, name):
+    """Open the feature, and return what the main thread needs to write its spec."""
+    from buildmax import progress  # noqa: PLC0415 - it uses this module.
+
+    path = open_feature(folder, name)
+    common_dir = place(folder)[0]
+    lines = [progress.work(common_dir, name, "written")]
+    if os.path.exists(path):
+        lines.append(f"Opened {name}. Its spec exists already: change {path}, and keep its IDs.")
+    else:
+        with open(TEMPLATE, encoding="utf-8") as file:
+            lines.append(
+                f"Opened {name}. Write its spec to {path}, in this format:\n\n{file.read()}"
+            )
+        kept = state.load(common_dir)[name].get("approved", {}).items()
+        if kept:
+            prefix = next(iter(kept))[0].split("-")[0]
+            lines.append(f"The prefix is {prefix}. The user asked for this, so keep it as it is:")
+            lines += [f"| {id} | {part} |" for id, part in kept]
+    return "\n".join(filter(None, lines))
+
+
+def _progress(common_dir, feature, found):
+    """Return the block that fits what the check found."""
+    from buildmax import progress  # noqa: PLC0415 - it uses this module.
+
+    if state.load(common_dir)[feature]["step"] != "spec":
+        return ""  # A spec that changes during its build does not end the build.
+    if found.problems:
+        return progress.work(common_dir, feature, "sound")
+    if found.blocking:
+        return progress.wait(common_dir, feature, "your answers")
+    return progress.finish(common_dir, feature)
+
+
 def main(action, name=""):
     folder = os.getcwd()
     if action == "open":
-        path = open_feature(folder, name)
-        if os.path.exists(path):
-            print(f"Opened {name}. Its spec exists already: change {path}, and keep its IDs.")
-        else:
-            with open(TEMPLATE, encoding="utf-8") as file:
-                print(f"Opened {name}. Write its spec to {path}, in this format:\n\n{file.read()}")
-            common_dir = place(folder)[0]
-            kept = state.load(common_dir)[name].get("approved", {}).items()
-            if kept:
-                prefix = next(iter(kept))[0].split("-")[0]
-                print(f"The prefix is {prefix}. The user asked for this, so keep it as it is:")
-                print("\n".join(f"| {id} | {part} |" for id, part in kept))
+        print(_open(folder, name))
         return
     common_dir, branch = place(folder)
     feature = state.find(common_dir, branch, name)
@@ -302,7 +326,7 @@ def main(action, name=""):
     if found.blocking:
         shown = "\n- ".join([f"{shown}\nOnly the user can answer:", *found.blocking])
     log.add(common_dir, feature, "check spec", "failed" if found.problems else "passed", shown)
-    print(shown)
+    print("\n".join(filter(None, [_progress(common_dir, feature, found), shown])))
 
 
 if __name__ == "__main__":

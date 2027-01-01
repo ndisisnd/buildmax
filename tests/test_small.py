@@ -7,7 +7,19 @@ from pathlib import Path
 import pytest
 from conftest import ENTRY, VITE, App, Build, add_programs
 
-from buildmax import accept, approve, build, changelog, decide, helper, review, small, spec, state
+from buildmax import (
+    accept,
+    approve,
+    build,
+    changelog,
+    decide,
+    helper,
+    progress,
+    review,
+    small,
+    spec,
+    state,
+)
 from buildmax.state import StateError
 
 LABEL = """\
@@ -264,3 +276,20 @@ def test_a_change_that_is_too_large_goes_on_by_the_full_route_with_what_is_built
         build.finish_ticket(current, "T1")
     assert "buildmax:reviewer" in app.next()
     assert "THE cart SHALL round" in review.brief(*app.where)
+
+
+# The progress
+
+
+def test_a_small_change_shows_its_start_and_its_end(app):
+    shown = app.open()
+    assert shown.index("  0%\nBuild: label, 0 min") < shown.index("buildmax:helper")
+    assert shown.count("progress.py") == 1
+    app.finish(start__tsx=START.replace("Start<", "Get started<"))
+    shown = app.next()
+    assert shown.index("  100%\nBuild: label, 0 min") < shown.index("The preview of label is open")
+
+
+def test_a_small_change_starts_without_its_progress(app, monkeypatch):
+    monkeypatch.setattr(progress, "change", lambda *_: 1 / 0)
+    assert "brief T1 label" in app.open()

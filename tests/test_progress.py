@@ -170,8 +170,8 @@ def test_the_bar_waits_while_findings_are_repaired(csv):
 
 def test_a_small_change_has_no_review(csv):
     csv.building(criteria=["FIX-1.1"], small="do: x", review={"rounds": 0, "findings": {}})
-    start = block(progress.work(*csv.where))
-    assert (percent(start), start[1], start[4]) == (0, "Build: csv, 0 min", "Next: the preview.")
+    first = block(progress.work(*csv.where))
+    assert (percent(first), first[1], first[4]) == (0, "Build: csv, 0 min", "Next: the preview.")
     csv.build_all()
     progress.work(*csv.where, "preview", "the acceptance tests run")
     assert percent(csv.look()) == 50
@@ -292,10 +292,9 @@ def test_the_block_reads_what_the_real_scripts_save(opened):
     ]
     with state.change(*made.where) as current:
         step = {"do": "x", "see": "y", "covers": "CSV-1.1", "mark": None}
-        current["preview"] = {"commit": commit, "outcome": None, "url": "", "steps": [step]}
+        current["preview"] = {"commit": commit, "outcome": None, "url": "x", "steps": [step]}
         current["preview"].update(process=None, folder="/none", number=1)
-    preview.take_results(*made.where, commit, None)
-    assert block(progress.work(*made.where, "checks"))[1] == "Ship: feature, 0 min"
+    assert block(preview.take_results(*made.where, commit, None))[1] == "Ship: feature, 0 min"
 
 
 def test_a_fault_never_reaches_the_stage(csv):
@@ -393,7 +392,7 @@ def test_a_damaged_state_is_waited_out_and_a_missing_one_ends_the_timer(timers):
 
 def test_a_cancelled_build_ends_the_timer_by_itself(csv):
     csv.building()
-    progress.work(*csv.where)
+    block(progress.work(*csv.where))
     csv.now += 299
     assert progress._due(*csv.where) is False
     csv.now += 1
