@@ -49,7 +49,7 @@ def test_the_brief_holds_all_that_a_helper_needs(opened):
     ):
         assert text in shown
     build.repo.write_spec(SMALL.replace("every payment", "each payment"))
-    with pytest.raises(StateError, match="/buildmax:approve"):
+    with pytest.raises(StateError, match="Ask the user to approve"):
         helper.brief(build.work())
 
 

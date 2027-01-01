@@ -4,6 +4,17 @@ All notable changes to this project will be documented here.
 
 ## 2027-01-01
 
+### [38] — Invite a plain yes wherever approval is asked
+
+When buildmax needs your approval, it now asks for it in your own words or with the command, and the README names both ways.
+
+Spec: buildmax-v0.3.2 (.nxtup/done/buildmax-v0.3.2.md)
+
+- `src/buildmax/build.py`: The refusal of an unapproved build says to ask the user
+- `src/buildmax/brief.py`: The refusal for a changed spec says to ask the user, and tells a helper to stop and report
+- `README.md`: The `/buildmax:approve` row names both ways
+- `tests/test_build.py`, `tests/test_helper.py`: Expect the new messages
+
 ### [37] — Approve a spec in your own words
 
 After reading a spec, you can now reply "approved", "lgtm" or "let's go" and buildmax records the approval. It does not start the build, and the command still works.

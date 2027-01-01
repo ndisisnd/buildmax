@@ -68,7 +68,10 @@ def brief(work, paths=()):
     """Return all that a helper needs to know. `paths` are files to start from."""
     found = spec.check(work.common_dir, work.feature)
     if set(found.waiting) & set(work.criteria):
-        raise StateError("The spec of this ticket changed. The user types /buildmax:approve first.")
+        raise StateError(
+            "The spec of this ticket changed. Ask the user to approve it first, in their own "
+            "words or with /buildmax:approve. A helper cannot ask: stop and report this."
+        )
     names = f" {' '.join(work.criteria)}" if work.whole else ""
     words = {
         "command": build.HELPER,
