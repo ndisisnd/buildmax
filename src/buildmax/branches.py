@@ -38,9 +38,11 @@ def start_ticket(common_dir, feature, ticket_id):
 
 def remove_folders(common_dir, feature):
     """Remove the folder of each merged ticket. Its branch stays, and so does work in the folder."""
-    for ticket in state.load(common_dir)[feature]["tickets"].values():
+    current = state.load(common_dir)[feature]
+    own = state.branch_of(feature, current)
+    for ticket in current["tickets"].values():
         branch = ticket.get("branch")
-        if ticket["status"] == "done" and branch and branch != feature:
+        if ticket["status"] == "done" and branch and branch != own:
             folder = ticket_folder(common_dir, branch)
             if os.path.isdir(folder):
                 ask_git(
@@ -58,21 +60,22 @@ def ticket_folder(common_dir, branch):
 
 def own_folder(common_dir, branch):
     """Return a place beside the project, where its git, linters and tests do not look."""
-    return os.path.join(f"{os.path.dirname(common_dir)}-tickets", branch)
+    return os.path.join(f"{os.path.dirname(common_dir)}-tickets", branch.removeprefix("feat/"))
 
 
 def _start(common_dir, feature, ticket_id, recorded):
+    own = state.branch_of(feature, state.load(common_dir)[feature])
     branch = recorded
     if not recorded:
         # A branch or folder with this name can hold work, such as that of a cancelled build.
-        branch, number = f"{feature}-{ticket_id}", 1
+        branch, number = f"{own}-{ticket_id}", 1
         with ADDING:
-            while not _is_free(common_dir, feature, branch):
+            while not _is_free(common_dir, own, branch):
                 number += 1
-                branch = f"{feature}-{ticket_id}-{number}"
+                branch = f"{own}-{ticket_id}-{number}"
     with ADDING:
         folder = ticket_folder(common_dir, branch)
-        _add_folder(common_dir, feature, branch, folder, recorded)
+        _add_folder(common_dir, own, branch, folder, recorded)
     for place, _, command in installs(folder):
         logged(common_dir, feature, ticket_id, "install packages", install, place, command)
     # Recorded last, so that a start that failed or was interrupted begins again.
@@ -85,9 +88,9 @@ def _start(common_dir, feature, ticket_id, recorded):
     return folder
 
 
-def _is_free(common_dir, feature, branch):
+def _is_free(common_dir, own, branch):
     """Return whether nothing is on this branch or in its folder, except an interrupted start."""
-    if ask_git(common_dir, "rev-list", f"{ref(feature)}..{ref(branch)}").stdout:
+    if ask_git(common_dir, "rev-list", f"{ref(own)}..{ref(branch)}").stdout:
         return False
     known = spec.worktrees(common_dir).get(branch, [])
     folder = own_folder(common_dir, branch)
@@ -97,18 +100,18 @@ def _is_free(common_dir, feature, branch):
     return clean and not git(folder, "status", "--porcelain").stdout
 
 
-def _add_folder(common_dir, feature, branch, folder, recorded):
+def _add_folder(common_dir, own, branch, folder, recorded):
     """Make the worktree, or go on with the one that an interrupted start left."""
     known = spec.worktrees(common_dir).get(branch, [""])
     if known[0] == f"worktree {folder}" and not os.path.exists(folder):
         ask_git(common_dir, "worktree", "remove", folder)  # Git forgets the folder that is gone.
         known = [""]
     if known[0] == f"worktree {folder}":
-        made = ask_git(folder, "merge", "-q", "--ff-only", ref(feature))
+        made = ask_git(folder, "merge", "-q", "--ff-only", ref(own))
     elif recorded:
         made = ask_git(common_dir, "worktree", "add", "-q", folder, branch)
     else:  # -B also takes a branch that is there, which has no commits of its own.
-        made = ask_git(common_dir, "worktree", "add", "-q", "-B", branch, folder, ref(feature))
+        made = ask_git(common_dir, "worktree", "add", "-q", "-B", branch, folder, ref(own))
     if made.returncode:
         raise StateError(f"The folder {folder} could not be made. Git says: {made.stderr.strip()}")
 

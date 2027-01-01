@@ -59,7 +59,8 @@ Target = namedtuple("Target", "folder part online is_tool")
 
 
 def _target(common_dir, feature):
-    known = spec.worktrees(common_dir).get(feature)
+    branch = state.branch_of(feature, state.load(common_dir)[feature])
+    known = spec.worktrees(common_dir).get(branch)
     folder = known[0][len("worktree ") :] if known else os.path.dirname(common_dir)
     part = (checks.parts_of(folder) or [{"root": ".", "stack": None}])[0]
     online = next(iter(hosts.connected(common_dir, folder, part["root"])), None)
@@ -113,7 +114,7 @@ def start(here, remote, url, lines):
     elif remote:  # Git refuses this when the main branch moved, or is protected.
         ship.ask_remote(here.folder, "push", "-q", remote, f"HEAD:refs/heads/{here.name}")
     else:
-        made = forward(here.common_dir, here.name, ref(here.feature))
+        made = forward(here.common_dir, here.name, ref(here.branch))
         if made.returncode:
             raise StateError(
                 f"{here.name} could not be moved to the new work, and nothing was lost. Commit or move "
@@ -376,11 +377,11 @@ def _close(here, shown, let=()):
     state.close(here.common_dir, here.feature)
     # Git refuses each of these where it would lose something, and then it stays as it is.
     forward(here.common_dir, here.name, here.main)
-    if ask_git(here.folder, "branch", "--show-current").stdout.strip() == here.feature:
+    if ask_git(here.folder, "branch", "--show-current").stdout.strip() == here.branch:
         ask_git(here.folder, "switch", "-q", here.name)
     ask_git(here.common_dir, "worktree", "remove", own_folder(here.common_dir, here.feature))
     for branch in {
-        here.feature,
+        here.branch,
         *(ticket.get("branch") for ticket in here.current["tickets"].values()),
     } - {None}:
         ask_git(here.common_dir, "branch", "-q", "-d", branch)

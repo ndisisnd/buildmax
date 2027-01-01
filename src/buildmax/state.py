@@ -1,6 +1,7 @@
 """The saved state of a project: one JSON file, shared by all git worktrees of the repo.
 
-    {<feature branch>: {
+    {<feature name>: {
+        "branch": "feat/<name>",  # Missing when an older buildmax opened it: its branch is its name.
         "step": "spec" | "build" | "ship",
         "approved": {<part of the spec>: <its text>},  # Only when the user approved the spec.
         "built": {<criterion>: <its text>},
@@ -91,7 +92,7 @@ def common_dirs(path):
 
 
 def load(common_dir):
-    """Return all open features by branch name, empty when there are none."""
+    """Return all open features by name, empty when there are none."""
     path = _path(common_dir)
     try:
         with open(path, encoding="utf-8") as file:
@@ -108,7 +109,7 @@ def load(common_dir):
 
 
 def create(common_dir, feature, **more):
-    """Open a feature, named by its branch, at the spec step."""
+    """Open a feature at the spec step."""
     with _lock(common_dir):
         state = load(common_dir)
         if feature in state:
@@ -117,12 +118,21 @@ def create(common_dir, feature, **more):
         _save(common_dir, state)
 
 
+def branch_of(feature, saved):
+    """Return the branch of a feature, from its name and its saved entry."""
+    return saved.get("branch", feature)
+
+
 def owner(common_dir, branch):
     """Return the feature that a branch belongs to, and its ticket when it is a ticket's branch."""
-    for feature, saved in load(common_dir).items():
+    features = load(common_dir)
+    for feature, saved in features.items():
         for ticket_id, ticket in reversed(list(saved["tickets"].items())):  # A repair is later.
             if ticket.get("branch") == branch:
                 return feature, ticket_id
+    for feature, saved in features.items():
+        if branch_of(feature, saved) == branch:
+            return feature, None
     return branch, None
 
 

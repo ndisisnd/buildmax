@@ -99,9 +99,21 @@ def test_a_wording_change_goes_from_the_request_to_live_without_a_spec(app):
     shown = app.next()
     assert "label is shipped" in shown
     assert "from the request" in shown
+    assert app.repo.git("branch", "--format=%(refname:short)") == "main"  # feat/label is gone.
     assert "docs/specs" not in app.repo.git("show", "main:CHANGELOG.md")
     assert not app.build.rows("acceptance tests")
     assert app.build.rows("tests")
+
+
+def test_the_own_folder_is_named_after_the_change_also_beside_a_branch_of_that_name(app):
+    other = app.repo.worktree(app.repo.folder.parent / "other", "label")
+    (app.repo.folder / "notes").write_text("half done")
+
+    app.open()
+
+    folder = app.repo.folder.parent / "repo-tickets" / "label"
+    assert app.repo.git("-C", str(folder), "branch", "--show-current") == "feat/label"
+    assert app.repo.git("-C", str(other), "branch", "--show-current") == "label"
 
 
 def test_a_bug_fix_comes_with_a_test_that_failed_first(app):
@@ -258,7 +270,7 @@ def test_a_change_that_is_too_large_goes_on_by_the_full_route_with_what_is_built
         assert "cannot ship by the short route" in shown
         assert "journey" in shown
     assert app.opened == []
-    assert "save.ts" in app.repo.git("diff", "--name-only", "main", "label")
+    assert "save.ts" in app.repo.git("diff", "--name-only", "main", "feat/label")
 
     script = ["python3", "-I", "-S", spec.__file__, "open", "label"]
     done = subprocess.run(script, cwd=app.repo.folder, capture_output=True, text=True, check=True)

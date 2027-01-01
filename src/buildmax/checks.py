@@ -290,8 +290,10 @@ def check_packages(commit, files):
 
 def check_changelog(commit):
     """Keep CHANGELOG.md for the one entry that comes when all is built. A merge can bring others."""
-    tickets = state.load(commit.common_dir).get(commit.feature, {}).get("tickets", {}).values()
-    open_ = commit.branch != commit.feature or any(each["status"] != "done" for each in tickets)
+    current = state.load(commit.common_dir).get(commit.feature, {})
+    open_ = commit.branch != state.branch_of(commit.feature, current) or any(
+        each["status"] != "done" for each in current.get("tickets", {}).values()
+    )
     merging = scans.git(commit.root, "rev-parse", "-q", "--verify", "MERGE_HEAD").stdout
     refused = bool(commit.ticket) and open_ and not merging
     commit.run("changelog", lambda: ("failed" if refused else "passed", ""), reusable=False)

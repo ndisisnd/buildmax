@@ -89,6 +89,33 @@ def test_without_a_remote_or_a_host_the_feature_is_merged_and_closed(shipped):
     assert shipped.outcomes("ship") == ["passed"]
 
 
+def on_feat(shipped):
+    """Put the feature on the branch that it gets now. The others here are as 0.3.0 opened them."""
+    shipped.git("branch", "-m", "feat/feature")
+    with state.change(*shipped.where) as current:
+        current["branch"] = current["tickets"]["T1"]["branch"] = "feat/feature"
+
+
+@pytest.mark.all_checks
+def test_without_a_remote_a_feat_branch_is_merged_and_goes(shipped):
+    on_feat(shipped)
+    shipped.next()
+    assert "merged into main" in shipped.entry()
+    assert shipped.git("branch", "--format=%(refname:short)") == "main"
+    assert "### [1]" in shipped.git("show", "main:CHANGELOG.md")
+
+
+def test_the_pull_request_comes_from_the_feat_branch_which_goes_after_the_merge(remote):
+    on_feat(remote)
+    remote.gh(create='echo "$@" > "$0.create"; echo https://github.com/me/shop/pull/1')
+    assert "is shipped" in remote.entry()
+    assert "--head feat/feature " in (remote.programs.bin / "gh.create").read_text()
+    assert remote.git("branch", "--format=%(refname:short)") == "main"
+    assert remote.git("rev-parse", "origin/main^2") == remote.git(
+        "rev-parse", "origin/feat/feature"
+    )
+
+
 def test_work_in_a_folder_with_the_main_branch_is_never_lost(shipped):
     shipped.on_main()
     (shipped.main / "test_a.py").write_text("mine")

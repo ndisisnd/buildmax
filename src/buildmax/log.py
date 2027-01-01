@@ -1,4 +1,4 @@
-"""The log of each feature branch: one file per feature, with one JSON row for each action.
+"""The log of each feature: one file per feature, with one JSON row for each action.
 
 Rows are only ever added. A row that was cut off, because its process was killed, is skipped.
 """

@@ -104,8 +104,8 @@ def _read_request(text, story):
 
 def _own_folder(common_dir, folder, name, base):
     """Make a folder beside the project, with a branch that starts from the main branch."""
-    path = branches.ticket_folder(common_dir, name)
-    made = ask_git(folder, "worktree", "add", "-q", "-b", name, path, base)
+    path = branches.own_folder(common_dir, name)  # A branch `name` can be in use elsewhere.
+    made = ask_git(folder, "worktree", "add", "-q", "-b", f"feat/{name}", path, base)
     if made.returncode:
         raise StateError(f"The folder {path} could not be made. Git says: {made.stderr.strip()}")
     top = os.path.dirname(common_dir)

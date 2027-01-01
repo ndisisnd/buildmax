@@ -139,9 +139,14 @@ class Repo:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
 
-    def approved_spec(self, text=SPEC):
-        """Open the feature of this branch, with a spec that is approved and committed."""
-        state.create(self.common_dir, "feature")
+    def approved_spec(self, text=SPEC, branch=None):
+        """Open the feature of this branch, with a spec that is approved and committed.
+
+        With `branch`, the branch gets this name first, and the feature records it.
+        """
+        if branch:
+            self.git("branch", "-m", branch)
+        state.create(self.common_dir, "feature", **({"branch": branch} if branch else {}))
         self.write_spec(text)
         self.git("commit", "-q", "--allow-empty", "-m", "files")
         approve.approve(self.common_dir, "feature")
@@ -260,9 +265,9 @@ def opened(repo, tmp_path, monkeypatch, request):
         (repo.folder / name).write_text(text)
     repo.git("add", ".")
 
-    def start(spec=SMALL, tickets=ONE, prepared=False):
+    def start(spec=SMALL, tickets=ONE, prepared=False, branch=None):
         if not prepared:
-            repo.approved_spec(spec)
+            repo.approved_spec(spec, branch)
         return Build(repo, programs, tickets, prepared)
 
     return start
