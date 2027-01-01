@@ -433,13 +433,17 @@ def test_an_open_build_goes_on_as_it_was_started(open_build, monkeypatch, capsys
 def test_a_build_without_tickets_follows_the_spec_when_it_changes(repo):
     repo.approved_spec()
     split(repo, None)
-    assert "one after the other" in next_steps(repo)
+    shown = next_steps(repo)
+    assert "one after the other" in shown
+    assert "never read code just for this" in shown
     assert not (repo.folder.parent / "repo-tickets").exists()
     repo.commit("work")
     finish(repo, "T1", ["CSV-1.1"])
     assert "Not built yet: CSV-1.2, CSV-1.3" in next_steps(repo)
     finish(repo, "T1", ["CSV-1.2", "CSV-1.3"])
-    assert "Not built yet" not in next_steps(repo)
+    shown = next_steps(repo)
+    assert "Not built yet" not in shown
+    assert "never read code" not in shown  # No helper starts now.
 
     row = "| CSV-1.4 | Minor | THE app SHALL sort. | unit |\n"
     repo.write_spec(

@@ -4,6 +4,19 @@ All notable changes to this project will be documented here.
 
 ## 2027-01-01
 
+### [23] — Start helpers from the files that are already known
+
+When the main agent already knows which files matter, it now passes them on, and the helper starts from those with a list of what each file holds. In a benchmark on a large app, helpers finished reading in 27% less time and overlooked no more files than before. This is phase 3 of the plan.
+
+Spec: buildmax-v0.2.0 (.nxtup/in progress/buildmax-v0.2.0.md)
+
+- `src/buildmax/outline.py`: Added the section "Start here, not a limit", with the functions and classes of each file and their lines, for TypeScript, JavaScript and Python
+- `src/buildmax/brief.py`, `helper.py`: Added paths to `brief` and `code`. A path that does not exist or lies outside the project is left out
+- `src/buildmax/build.py`, `skills/build/SKILL.md`: Added the instruction to name up to 8 files that the main agent already knows, and never to read code just for this
+- `src/buildmax/allow.py`: Changed the permission hook to allow paths, in single quotes where needed, only when a helper starts
+- `tests/test_helper.py`, `test_claude_code.py`, `test_build.py`: Added tests of these
+- Measured: 15 runs each with Sonnet 5.6. Reading took 24.7 s with start files and 34.0 s without, with 1,587 and 1,751 lines, and 3 and 5 of 48 files missed. The instruction to read in one step, by itself, showed no gain this time (35.1 s)
+
 ### [22] — Prove Vercel on a real account
 
 A small app went live on a real Vercel account, with its next preview online, a broken version caught and taken back, and a new version after that. The trial showed five faults, which are repaired. The most important one: a release after a restore was called failed, although it was live.

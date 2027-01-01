@@ -22,9 +22,11 @@ from buildmax import branches, state
 # Which agent runs each script. The build belongs to the main thread.
 RUNS = {"build": None, "small": None, "helper": "buildmax:helper", "review": "buildmax:reviewer"}
 KERMIT = os.path.join(ROOT, "skills", "kermit")
-# One command, with plain words after it, and text on stdin in which the shell changes nothing.
+# One command, with plain words after it, and text on stdin in which the shell changes nothing. A
+# helper that starts also gets paths, in single quotes when the shell would change them.
 SCRIPT = re.compile(
-    rf'python3 -I -S "{re.escape(ROOT)}/src/buildmax/(build|small|helper|review)\.py"[ \w.,-]*'
+    rf'python3 -I -S "{re.escape(ROOT)}/src/buildmax/(build|small|helper|review)\.py"'
+    r"(?:[ \w.,-]*|(?<=helper\.py\") (?:brief|code)(?: +(?:[\w.,/-]+|'[^'\n]*',?))*)"
     r"( <<'EOF'\n(?:(?!EOF\n).*\n)*EOF)?\s*"
 )
 

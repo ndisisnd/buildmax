@@ -1,6 +1,6 @@
 """The text that a helper gets when it starts: its ticket, the rules and the steps."""
 
-from buildmax import build, scans, spec
+from buildmax import build, outline, scans, spec
 from buildmax.state import StateError
 
 RULES = """Rules
@@ -64,8 +64,8 @@ EOF
 )
 
 
-def brief(work):
-    """Return all that a helper needs to know."""
+def brief(work, paths=()):
+    """Return all that a helper needs to know. `paths` are files to start from."""
     found = spec.check(work.common_dir, work.feature)
     if set(found.waiting) & set(work.criteria):
         raise StateError("The spec of this ticket changed. The user types /buildmax:approve first.")
@@ -91,11 +91,14 @@ def brief(work):
         steps = (*((LEAVE_TESTS,) if words["tests"] else ()), *CODE)
     names = work.git("ls-files", "--deduplicate", "--", *scans.EDITED).splitlines()
     shown = ", ".join(names) if len(names) <= 300 else "too many to list"
+    tops = [lines[0][len("worktree ") :] for lines in spec.worktrees(work.common_dir).values()]
+    start = outline.start_here(work.folder, paths, tops)
     return "\n".join(
         [
             f"Ticket {work.id}: {work.ticket['title']}. {work.ticket['reason']}",
             f"Work only in {work.folder}, and give your tools full paths. Its files: {shown}",
             *((f"The rest of the spec, only if you need it: {found.path}",) if found.path else ()),
+            *(("", start) if start else ()),
             "",
             "Criteria (ID | severity | text | test level)",
             *(f"- {name} | {text}" for name, text in work.criteria.items()),

@@ -34,6 +34,11 @@ GO_ON = (
     "run `{} start {}` with a timeout of 10 minutes, and do what it prints. Run it again each time an "
     "agent has ended, until it tells you to stop."
 )
+START_FILES = (
+    "At the very end of a helper's prompt, add the paths of up to 8 files that matter most for its "
+    "part, each in single quotes, such as 'app/[id]/page.tsx'. Add only paths, and only of files "
+    "that you already know: never read code just for this. If you know none, add none."
+)
 ROUNDS = 2  # Of the review, for each feature.
 SPLIT = os.path.join(spec.ROOT, "skills", "build", "split.md")
 # What makes a ticket large besides a Critical criterion, as the split names it.
@@ -265,6 +270,7 @@ def next_steps(common_dir, feature, guide=None):
     left = to_build(current)
     with ThreadPoolExecutor() as pool:  # Most of the time goes into installing packages.
         lines = list(pool.map(show_next, waiting))
+    lines += [START_FILES] if any(HELPER in line for line in lines) else []
     built = [name for name in current["approved"] if "." in name and name not in left]
     lines += [f"Built: {', '.join(built)}"] if built else []
     changes = [f"- {id}: {text}" for id in tickets for text in tickets[id].get("changes", [])]

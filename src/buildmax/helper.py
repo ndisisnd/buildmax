@@ -2,6 +2,8 @@
 
     helper.py brief | code | test | red | remove | finish | stuck TICKET FEATURE [CRITERION ...]
 
+`brief` and `code` also take paths of files to start from, after the criteria.
+
 `red` checks that the new tests fail before the code exists. `finish` reads a commit message from
 stdin, checks and commits the work, and merges it into the feature branch. `stuck` stops the ticket,
 for the reason on stdin. `remove` deletes the files on stdin, which nothing uses any more.
@@ -31,6 +33,8 @@ MISTAKE = re.compile(
     r"Transform failed|Parse failure|IndentationError|TabError"
     r"|SyntaxError(?!: The requested module)"
 )
+# A criterion, also one that is not in the ticket. Any other word after `brief` or `code` is a path.
+CRITERION = re.compile(r"[A-Z][\w-]*[-.]\d+", re.IGNORECASE)
 CONTENT = re.compile(r"\.(Passed|\(no files to check\)Skipped)$")
 
 
@@ -79,14 +83,14 @@ def remove(work, files):
     return f"{shown}. Name them in the commit message, as the other files that you changed."
 
 
-def take_over(work):
+def take_over(work, paths=()):
     """Begin the turn of the code helper of a large ticket, and return its brief."""
     if work.unproven():
         raise StateError(f"No failing test was seen yet for {', '.join(work.unproven())}.")
     if work.changed_tests():
         _dispute(work)
     work.save(turn="code")
-    return brief(work)
+    return brief(work, paths)
 
 
 def _dispute(work):
@@ -435,14 +439,22 @@ def _count_try(work, reason):
     )
 
 
+def _words(text):
+    return re.findall(r"[^\s,]+", text)
+
+
 def main(action, ticket_id, feature, *names):
     """Return the exit code: 1 when the helper has something to repair or report."""
     common_dir = spec.place(os.getcwd())[0]
     feature = state.find(common_dir, "", feature)
-    work = Work(common_dir, feature, ticket_id, re.findall(r"[^\s,]+", " ".join(names)))
-    if action in ("brief", "code"):
+    starts = action in ("brief", "code")
+    paths = [name for name in names if starts and not any(map(CRITERION.fullmatch, _words(name)))]
+    own = _words(" ".join(name for name in names if name not in paths))
+    work = Work(common_dir, feature, ticket_id, own)
+    if starts:
+        paths = [path.rstrip(",") for path in paths]
         stopped = begin(work, action)
-        print(stopped or (take_over(work) if action == "code" else brief(work)))
+        print(stopped or (take_over(work, paths) if action == "code" else brief(work, paths)))
         return 1 if stopped else 0
     if action == "stuck":
         print(stop(work, sys.stdin.read()))

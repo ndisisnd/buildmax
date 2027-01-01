@@ -213,6 +213,12 @@ def test_the_reviewer_runs_its_own_script_and_edits_nothing(ticket, repo):
         (f'{SCRIPTS}/build.py" start feature', True, False),
         (f"{SCRIPTS}/small.py\" a-b <<'EOF'\nchange: x\nEOF", True, False),
         (f'{SCRIPTS}/helper.py" brief T1 feature CSV-1.1, CSV-1.2', False, True),
+        (
+            f"{SCRIPTS}/helper.py\" brief T1 a CSV-1.1 src/a.py, 'app/(x)/[id]/$(y) `z`;.ts'",
+            False,
+            True,
+        ),
+        (f"{SCRIPTS}/helper.py\" code T1 a '/p/a b.ts', 'c.ts'", False, True),
         (f"{SCRIPTS}/helper.py\" finish T1 a-b <<'EOF'\n✨ $(rm x) `y` EOF\n\nz\nEOF", False, True),
         (f"{SCRIPTS}/helper.py\" finish T1 a <<'EOF'\nx\nEOF\nrm -rf x\nEOF", False, False),
         (f"{SCRIPTS}/helper.py\" finish T1 a <<'EOF'\nx\nEOF\nrm -rf x", False, False),
@@ -220,6 +226,10 @@ def test_the_reviewer_runs_its_own_script_and_edits_nothing(ticket, repo):
         (f'{SCRIPTS}/helper.py" test T1 a\nrm x', False, False),
         (f'{SCRIPTS}/helper.py" test $(rm x)', False, False),
         (f'{SCRIPTS}/helper.py" test T1 a > x', False, False),
+        (f'{SCRIPTS}/helper.py" test T1 a src/a.py', False, False),
+        (f"{SCRIPTS}/helper.py\" finish T1 a 'a.py'", False, False),
+        (f'{SCRIPTS}/build.py" brief T1 a src/a.py', False, False),
+        (f'{SCRIPTS}/review.py" brief a src/a.py', False, False),
         (f'{SCRIPTS}/decide.py" cancel', False, False),
         (f'{SCRIPTS}/approve.py" feature', False, False),
         ("git commit -m x", False, False),
@@ -229,6 +239,41 @@ def test_only_buildmax_scripts_run_without_a_question(tmp_path, command, main, h
     call = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(tmp_path)}
     assert allow.is_allowed(call) is main
     assert allow.is_allowed({**call, "agent_id": "a1", "agent_type": HELPER}) is helper
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "$(rm x)",
+        "`rm x`",
+        "$HOME/a.py",
+        "a.py; rm x",
+        "a.py && rm x",
+        "a.py & rm x",
+        "a.py | sh",
+        "a.py > b.py",
+        "< a.py",
+        "a.py\nrm x",
+        '"a.py"',
+        '"$(rm x)"',
+        "src/*.py",
+        "app/[id]/page.tsx",
+        "app/(shop)/page.tsx",
+        "{a,b}.py",
+        "~/a.py",
+        "a\\ b.py",
+        "'a.py' ; rm x",
+        "'a.py'$(rm x)",
+        "'a.py'\\''; rm x'",
+        "'a.py'; rm 'x'",
+        "'a.py\nrm x'",
+        "'a.py",
+    ],
+)
+def test_a_path_that_the_shell_could_change_is_left_to_the_user(tmp_path, path):
+    command = f'{SCRIPTS}/helper.py" brief T1 a {path}'
+    call = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(tmp_path)}
+    assert not allow.is_allowed({**call, "agent_id": "a1", "agent_type": HELPER})
 
 
 def test_claude_opens_the_spec_step_itself_and_no_other_skill(tmp_path):
